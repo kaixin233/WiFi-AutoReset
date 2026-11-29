@@ -48,6 +48,15 @@ class MainActivity : Activity() {
         super.onPause()
     }
 
+    /**
+     * 横竖屏切换：Activity 声明了 configChanges，此回调比 Service 的更可靠。
+     * 转发给悬浮窗服务重新按新屏幕尺寸钳制窗口，防止部分 ROM 上 Service 回调不触发导致窗口越界隐藏。
+     */
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        OverlayService.requestRelayout(this)
+    }
+
     /** Android 13+ 首次进入时申请通知权限，用于定时任务执行结果提示。 */
     private fun requestNotificationPermissionIfNeeded() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
