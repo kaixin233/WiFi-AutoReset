@@ -23,16 +23,18 @@ import kotlin.math.abs
 /**
  * 实时网速悬浮窗：前台服务承载一个透明小窗，显示下载 / 上传速率。
  *
- * v2.10.1 重构要点（解决"横屏消失"与"能拖出屏幕"）：
- * 1. 用 FLAG_LAYOUT_IN_SCREEN 替代 FLAG_LAYOUT_NO_LIMITS：
- *    前者允许覆盖状态栏，但由系统保证窗口永不超出物理屏幕；
- *    后者会关闭系统边界约束，是窗口能被拖到屏幕外的根因。
- * 2. 坐标严格钳制在 [0, 屏宽-窗宽] × [0, 屏高-窗高]；旋转后按新屏幕尺寸重新计算，
- *    竖屏记录的 y 在横屏下越界时会被拉回可见区域。
- * 3. 每次重建都创建全新的 View，避开 removeViewImmediate 后立即 addView 同一 View
- *    触发 "View already has a parent" 而被吞掉、窗口再也回不来的问题。
+ * v2.11.0 重构要点（解决 HyperOS3 竖屏无法拖到屏幕顶部）：
+ * 1. HyperOS/MIUI 会对悬浮窗做状态栏避让，FLAG_LAYOUT_IN_SCREEN 下 lp.y = 0
+ *    实际显示在状态栏下方；改用 FLAG_LAYOUT_NO_LIMITS 允许 LP 坐标为负，
+ *    从而真正覆盖到物理屏幕最顶端。
+ * 2. NO_LIMITS 会关闭系统边界约束，因此不能再用 LP 坐标直接 clamp：
+ *    每次挂载/拖动/自检都用 getLocationOnScreen 测量「LP 坐标 → 屏幕实际位置」
+ *    的偏移，再按 getRealSize 得到的物理屏幕尺寸钳制实际显示位置。
+ *    这样既能贴顶，又永远无法把窗口拖出物理屏幕。
+ * 3. 偏好保存的是物理屏幕坐标而非 LP 坐标，横竖屏切换后按新的偏移反推，
+ *    视觉位置保持稳定；旋转时创建全新 View，避开 parent 冲突。
  * 4. Service 与 Activity 双通道触发重布局，兼容部分 ROM 上 Service 配置变化回调不触发。
- * 5. 每秒自检：坐标越界则钳制，窗口丢失则重建；权限撤销则清理开关。
+ * 5. 每秒自检：实际位置越界则钳制，窗口丢失则重建，权限撤销则清理开关。
  * 6. 省电：仅每秒采样一次 TrafficStats，无网络请求、无常驻轮询线程。
  */
 class OverlayService : Service() {
@@ -43,6 +45,13 @@ class OverlayService : Service() {
     private var overlayParams: WindowManager.LayoutParams? = null
     private var monitor: SpeedMonitor? = null
     private var selfCheckStarted = false
+
+    /**
+     * LP 坐标与「屏幕上实际显示位置」的差值。
+     * HyperOS 强制避让状态栏时 offsetY ≈ 状态栏高度：LP 的 y = -offsetY 才对应屏幕顶端。
+     */
+    private var offsetX = 0
+    private var offsetY = 0
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -124,6 +133,7 @@ class OverlayService : Service() {
             stopSelf()
             return
         }
+        settleWindow(view, lp, wm)
         startMonitor(view)
         startSelfCheck()
     }
@@ -140,8 +150,9 @@ class OverlayService : Service() {
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                // 关键：IN_SCREEN 允许覆盖状态栏，同时由系统保证窗口不超出物理屏幕。
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                // 允许负坐标，抵消 HyperOS 的状态栏避让，才能贴到物理屏幕顶部。
+                // 出屏风险由下面的物理坐标闭环钳制兜底。
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = Gravity.TOP or Gravity.START
@@ -153,14 +164,54 @@ class OverlayService : Service() {
         val w = measuredWidth(view)
         val h = measuredHeight(view)
         val prefs = AlarmScheduler.prefs(this)
-        lp.x = clampX(prefs.getInt(PREF_X, sw - w - edgePx()), sw, w)
-        lp.y = clampY(prefs.getInt(PREF_Y, edgePx()), sh, h)
+        // 偏好保存的是物理屏幕坐标；此时偏移未知，先原样写入，挂载后由 settleWindow 校正。
+        lp.x = prefs.getInt(PREF_X, sw - w - edgePx())
+        lp.y = prefs.getInt(PREF_Y, edgePx())
 
         attachTouch(view, wm, lp)
         return view to lp
     }
 
-    /** 拖动：坐标在 ACTION_MOVE 阶段严格钳制，任何方向都无法拖出屏幕。 */
+    /**
+     * 窗口挂载后测量 ROM 引入的坐标偏移，按物理屏幕坐标重新钳制。
+     * 必须在 View 完成 layout 后执行，否则 getLocationOnScreen 拿到的是 0,0。
+     */
+    private fun settleWindow(view: View, lp: WindowManager.LayoutParams, wm: WindowManager) {
+        view.post {
+            if (!view.isAttachedToWindow) return@post
+            measureOffset(view, lp)
+            val (sw, sh) = screenSize(wm)
+            val w = if (view.width > 0) view.width else measuredWidth(view)
+            val h = if (view.height > 0) view.height else measuredHeight(view)
+            val prefs = AlarmScheduler.prefs(this@OverlayService)
+            // 目标物理坐标来自偏好；减去偏移得到 LP 应使用的坐标。
+            val targetX = prefs.getInt(PREF_X, sw - w - edgePx())
+            val targetY = prefs.getInt(PREF_Y, edgePx())
+            val (nx, ny) = clampPhysical(targetX - offsetX, targetY - offsetY, w, h, sw, sh)
+            if (nx != lp.x || ny != lp.y) {
+                lp.x = nx
+                lp.y = ny
+                try {
+                    wm.updateViewLayout(view, lp)
+                } catch (_: Exception) {
+                    // 窗口刚被系统回收，自检会重建。
+                }
+            }
+        }
+    }
+
+    /** 测量「LP 坐标 → 屏幕实际位置」的偏移，兼容 ROM 状态栏避让。 */
+    private fun measureOffset(view: View, lp: WindowManager.LayoutParams) {
+        val loc = IntArray(2)
+        view.getLocationOnScreen(loc)
+        offsetX = loc[0] - lp.x
+        offsetY = loc[1] - lp.y
+    }
+
+    /**
+     * 拖动：以「屏幕实际位置」为钳制对象，任何方向都无法移出物理屏幕，
+     * 但可以一直拖到 y = 0（物理屏幕最顶端，覆盖状态栏）。
+     */
     private fun attachTouch(view: View, wm: WindowManager, lp: WindowManager.LayoutParams) {
         var anchorX = 0f
         var anchorY = 0f
@@ -176,6 +227,8 @@ class OverlayService : Service() {
                     anchorY = event.rawY
                     baseX = lp.x
                     baseY = lp.y
+                    // 旋转后 ROM 的偏移可能变化，拖动开始时重新测量。
+                    if (touched.isAttachedToWindow) measureOffset(touched, lp)
                     moved = false
                     true
                 }
@@ -185,8 +238,11 @@ class OverlayService : Service() {
                     val dy = (event.rawY - anchorY).toInt()
                     if (abs(dx) > 6 || abs(dy) > 6) moved = true
                     val (sw, sh) = screenSize(wm)
-                    lp.x = clampX(baseX + dx, sw, touched.width)
-                    lp.y = clampY(baseY + dy, sh, touched.height)
+                    val w = if (touched.width > 0) touched.width else measuredWidth(touched)
+                    val h = if (touched.height > 0) touched.height else measuredHeight(touched)
+                    val (nx, ny) = clampPhysical(baseX + dx, baseY + dy, w, h, sw, sh)
+                    lp.x = nx
+                    lp.y = ny
                     try {
                         wm.updateViewLayout(touched, lp)
                     } catch (_: Exception) {
@@ -197,9 +253,10 @@ class OverlayService : Service() {
 
                 MotionEvent.ACTION_UP -> {
                     if (moved) {
+                        // 保存物理屏幕坐标，而非受 ROM 偏移影响的 LP 坐标。
                         AlarmScheduler.prefs(this@OverlayService).edit()
-                            .putInt(PREF_X, lp.x)
-                            .putInt(PREF_Y, lp.y)
+                            .putInt(PREF_X, lp.x + offsetX)
+                            .putInt(PREF_Y, lp.y + offsetY)
                             .apply()
                     } else {
                         val now = SystemClock.elapsedRealtime()
@@ -218,7 +275,7 @@ class OverlayService : Service() {
         }
     }
 
-    /** 旋转后重建：新建 View 并按当前屏幕尺寸重新计算安全坐标。 */
+    /** 旋转后重建：新建 View，并按当前屏幕尺寸与偏移重新计算安全坐标。 */
     private fun relayoutForRotation(delayMs: Long) {
         mainHandler.removeCallbacks(relayoutTask)
         if (delayMs > 0L) mainHandler.postDelayed(relayoutTask, delayMs)
@@ -247,7 +304,7 @@ class OverlayService : Service() {
         overlayView = null
         overlayParams = null
 
-        // 新建 View：从 SharedPreferences 读取坐标并按新屏幕重新钳制。
+        // 新建 View：从 SharedPreferences 读取物理坐标并按新屏幕重新钳制。
         val (view, lp) = createWindow(wm)
         overlayView = view
         overlayParams = lp
@@ -257,6 +314,7 @@ class OverlayService : Service() {
         } catch (_: Exception) {
             viewAttached = false
         }
+        settleWindow(view, lp, wm)
         startMonitor(view)
     }
 
@@ -270,7 +328,7 @@ class OverlayService : Service() {
         }.also { it.start() }
     }
 
-    /** 每秒自检：坐标越界则钳制，窗口丢失则重建，权限撤销则清理。 */
+    /** 每秒自检：实际位置越界则钳制，窗口丢失则重建，权限撤销则清理。 */
     private fun startSelfCheck() {
         if (selfCheckStarted) return
         selfCheckStarted = true
@@ -296,45 +354,55 @@ class OverlayService : Service() {
             relayoutForRotation(0L)
             return
         }
-        // 用实时屏幕尺寸钳制：横屏后竖屏坐标越界时会被拉回可见区域。
+        if (!viewAttached || !view.isAttachedToWindow) {
+            relayoutForRotation(0L)
+            return
+        }
+        // 每秒重新测量偏移，防止 ROM 动态改变状态栏避让量。
+        measureOffset(view, lp)
         val (sw, sh) = screenSize(wm)
-        val nx = clampX(lp.x, sw, measuredWidth(view))
-        val ny = clampY(lp.y, sh, measuredHeight(view))
+        val w = if (view.width > 0) view.width else measuredWidth(view)
+        val h = if (view.height > 0) view.height else measuredHeight(view)
+        val (nx, ny) = clampPhysical(lp.x, lp.y, w, h, sw, sh)
         if (nx != lp.x || ny != lp.y) {
             lp.x = nx
             lp.y = ny
             try {
                 wm.updateViewLayout(view, lp)
             } catch (_: Exception) {
-                // 下一次自检会再次校正；窗口确实丢失时走下面的重建分支。
+                // 下一次自检会再次校正；窗口确实丢失时会走上面的重建分支。
             }
         }
-        if (!viewAttached || !view.isAttachedToWindow) relayoutForRotation(0L)
     }
 
-    /** 严格限制窗口完整留在屏幕内（左右、上下都不越界，也不会整体移出）。 */
-    private fun clampX(x: Int, screenW: Int, w: Int): Int =
-        x.coerceIn(0, (screenW - w).coerceAtLeast(0))
+    /**
+     * 把窗口限制在物理屏幕内。入参与返回值都是 LP 坐标，
+     * 但钳制依据是「LP 坐标 + offset」得到的屏幕实际位置。
+     * 因此允许 LP 坐标为负（贴到物理屏幕顶端），却不会真的移出屏幕。
+     */
+    private fun clampPhysical(
+        x: Int, y: Int, w: Int, h: Int, screenW: Int, screenH: Int,
+    ): Pair<Int, Int> {
+        val px = (x + offsetX).coerceIn(0, (screenW - w).coerceAtLeast(0))
+        val py = (y + offsetY).coerceIn(0, (screenH - h).coerceAtLeast(0))
+        return (px - offsetX) to (py - offsetY)
+    }
 
-    private fun clampY(y: Int, screenH: Int, h: Int): Int =
-        y.coerceIn(0, (screenH - h).coerceAtLeast(0))
-
-    /** 真实屏幕尺寸：优先 WindowMetrics，失败时回退 defaultDisplay，最后用系统资源。 */
+    /** 物理屏幕尺寸（包含状态栏与导航栏），竖屏 1220×2712、横屏 2712×1220。 */
+    @Suppress("DEPRECATION")
     private fun screenSize(wm: WindowManager): Pair<Int, Int> {
+        val point = Point()
+        try {
+            wm.defaultDisplay.getRealSize(point)
+            if (point.x > 0 && point.y > 0) return point.x to point.y
+        } catch (_: Exception) {
+            // 极端情况下再回退窗口指标与系统资源。
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             val bounds = wm.currentWindowMetrics.bounds
             if (bounds.width() > 0 && bounds.height() > 0) {
                 return bounds.width() to bounds.height()
             }
-        }
-        @Suppress("DEPRECATION")
-        val point = Point()
-        @Suppress("DEPRECATION")
-        try {
-            wm.defaultDisplay.getRealSize(point)
-            if (point.x > 0 && point.y > 0) return point.x to point.y
-        } catch (_: Exception) {
-            // 极端情况下再回退系统资源。
         }
         val dm = resources.displayMetrics
         return dm.widthPixels to dm.heightPixels
@@ -371,6 +439,7 @@ class OverlayService : Service() {
         const val ACTION_STOP = "com.kaixin233.wifiautoreset.ACTION_STOP_OVERLAY"
         const val ACTION_RELAYOUT = "com.kaixin233.wifiautoreset.ACTION_RELAYOUT_OVERLAY"
         private const val PREF_OVERLAY_ENABLED = "overlay_enabled"
+        // 保存的是物理屏幕坐标（含状态栏区域），不是 LP 坐标。
         private const val PREF_X = "overlay_x"
         private const val PREF_Y = "overlay_y"
 
