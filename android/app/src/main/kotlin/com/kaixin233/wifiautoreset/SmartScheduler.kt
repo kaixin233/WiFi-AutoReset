@@ -1,22 +1,27 @@
 package com.kaixin233.wifiautoreset
 
+import android.Manifest
 import android.app.AlarmManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.TrafficStats
+import android.net.wifi.WifiManager
+import android.os.Build
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
 /**
  * 智能策略调控：默认以「上下行合计 < 1 MB/s」判定云控限速，
- * 且在大流量应用前台、亮屏时逐秒确认没有任何一秒达到阈值，才判定被云控。
+ * 且在大流量应用前台、亮屏时逐秒确认没有超过容忍比例的秒数达到阈值，才判定被云控。
  *
  * 三道安全闸门：
- * 1. 仅在 MiFi-281F（固件指纹 realm=Highwmg）下检测与重置，其它 WiFi 完全不介入；
+ * 1. 仅在 MiFi-281F（固件指纹 realm=Highwmg，可选 BSSID 绑定）下检测与重置，其它 WiFi 完全不介入；
  * 2. 重置后保护期 + 成效核验，连续无效则指数退避；
  * 3. 逐秒采样要求大流量应用前台且确有流量，避免后台低流量误判。
  *
@@ -54,12 +59,15 @@ object SmartScheduler {
     /** 设备指纹缓存：命中时 15 分钟；未命中时 2 分钟，便于设备重启后快速恢复。 */
     const val TARGET_TTL_MS = 15 * 60_000L
     const val TARGET_FAIL_TTL_MS = 2 * 60_000L
+    /** 自学习保留最近 10 次重置时间。 */
+    const val MAX_RESET_HISTORY = 10
 
-    /** 可选项：限速阈值 KB/s、持续低速秒数、保护期分钟、每日上限。 */
+    /** 可选项：限速阈值 KB/s、持续低速秒数、保护期分钟、每日上限、峰值容忍百分比。 */
     val THRESHOLD_OPTIONS = longArrayOf(512L, 1024L, 2048L, 3072L)
     val BURST_SECONDS_OPTIONS = intArrayOf(5, 10, 20, 30, 60, 120)
     val PROTECT_MINUTES_OPTIONS = intArrayOf(15, 30, 60, 120)
     val DAILY_LIMIT_OPTIONS = intArrayOf(1, 2, 3, 5, 8)
+    val PEAK_TOLERANCE_OPTIONS = intArrayOf(0, 10, 20, 30)
 
     private const val REQ_SAMPLE = 2101
     private const val REQ_VERIFY = 2102
@@ -97,6 +105,20 @@ object SmartScheduler {
     const val KEY_HEAVY_PACKAGES = "smart_heavy_packages"
     const val KEY_USAGE_HINT_SHOWN = "smart_usage_hint_shown"
 
+    // 逐秒检测进度（仪表盘实时展示）
+    const val KEY_BURST_STEP = "smart_burst_step"
+    const val KEY_BURST_TARGET = "smart_burst_target"
+    const val KEY_BURST_PEAKS = "smart_burst_peaks"
+
+    // 峰值容忍、自学习、设备绑定、免打扰
+    const val KEY_PEAK_TOLERANCE = "smart_peak_tolerance"
+    const val KEY_RESET_HISTORY = "smart_reset_history"
+    const val KEY_BOUND_BSSID = "smart_bound_bssid"
+    const val KEY_BOUND_SSID = "smart_bound_ssid"
+    const val KEY_DND_ENABLED = "smart_dnd_enabled"
+    const val KEY_DND_START_MIN = "smart_dnd_start_min"
+    const val KEY_DND_END_MIN = "smart_dnd_end_min"
+
     fun prefs(context: Context) = AlarmScheduler.prefs(context)
 
     fun isEnabled(context: Context): Boolean =
@@ -126,6 +148,10 @@ object SmartScheduler {
     fun dailyLimit(context: Context): Int =
         intPref(context, KEY_DAILY_LIMIT, DEFAULT_DAILY_LIMIT).coerceIn(1, 8)
 
+    /** 逐秒检测允许的"达标秒数"百分比，默认 0（零容忍）。 */
+    fun peakTolerance(context: Context): Int =
+        intPref(context, KEY_PEAK_TOLERANCE, 0).coerceIn(0, 50)
+
     fun heavyOnly(context: Context): Boolean =
         prefs(context).getBoolean(KEY_HEAVY_ONLY, true)
 
@@ -145,6 +171,23 @@ object SmartScheduler {
         prefs(context).edit().putStringSet(KEY_HEAVY_PACKAGES, packages).apply()
     }
 
+    /** 写入逐秒检测进度：当前秒 / 目标秒 / 达标秒数。 */
+    fun setBurstProgress(context: Context, step: Int, target: Int, peaks: Int) {
+        prefs(context).edit()
+            .putInt(KEY_BURST_STEP, step)
+            .putInt(KEY_BURST_TARGET, target)
+            .putInt(KEY_BURST_PEAKS, peaks)
+            .apply()
+    }
+
+    fun clearBurstProgress(context: Context) {
+        prefs(context).edit()
+            .remove(KEY_BURST_STEP)
+            .remove(KEY_BURST_TARGET)
+            .remove(KEY_BURST_PEAKS)
+            .apply()
+    }
+
     /** 当前网络是否为 WiFi；不是 WiFi 时不做任何限速判断。 */
     fun isWifi(context: Context): Boolean {
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
@@ -154,12 +197,98 @@ object SmartScheduler {
         return caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
     }
 
+    /** 读取 WiFi 名称 / BSSID 所需权限：Android 13+ 用「附近设备」，低版本用定位。 */
+    fun wifiInfoPermissions(): Array<String> = arrayOf(
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            Manifest.permission.NEARBY_WIFI_DEVICES
+        } else {
+            Manifest.permission.ACCESS_FINE_LOCATION
+        }
+    )
+
+    fun hasWifiInfoPermission(context: Context): Boolean =
+        wifiInfoPermissions().all {
+            context.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED
+        }
+
+    fun minuteLabel(minute: Int): String =
+        String.format(Locale.getDefault(), "%02d:%02d", minute / 60, minute % 60)
+
+    /** 当前 WiFi 的 BSSID（路由器 MAC）；无权限或不可用时返回 null。 */
+    private fun currentBssid(context: Context): String? {
+        if (!isWifi(context)) return null
+        val wifi = context.getSystemService(Context.WIFI_SERVICE) as? WifiManager ?: return null
+        val info = try {
+            @Suppress("DEPRECATION")
+            wifi.connectionInfo
+        } catch (_: Exception) {
+            null
+        } ?: return null
+        return try {
+            @Suppress("DEPRECATION")
+            val bssid = info.bssid
+            if (bssid.isNullOrBlank() || bssid.startsWith("02:") || bssid == "00:00:00:00:00:00") null
+            else bssid
+        } catch (_: SecurityException) {
+            null
+        }
+    }
+
+    /** 当前 WiFi 的 SSID，仅用于界面显示。 */
+    private fun currentSsid(context: Context): String {
+        if (!isWifi(context)) return ""
+        val wifi = context.getSystemService(Context.WIFI_SERVICE) as? WifiManager ?: return ""
+        return try {
+            @Suppress("DEPRECATION")
+            wifi.connectionInfo?.ssid?.trim('"') ?: ""
+        } catch (_: Exception) {
+            ""
+        }
+    }
+
+    /** 已绑定的 BSSID（空串表示只按固件指纹判定）。 */
+    fun boundBssid(context: Context): String =
+        prefs(context).getString(KEY_BOUND_BSSID, "").orEmpty()
+
+    /** 绑定当前设备：保存 BSSID 与 SSID，后续只在该 WiFi 下重置。 */
+    fun bindCurrentDevice(context: Context): Boolean {
+        val bssid = currentBssid(context) ?: return false
+        prefs(context).edit()
+            .putString(KEY_BOUND_BSSID, bssid)
+            .putString(KEY_BOUND_SSID, currentSsid(context))
+            .apply()
+        return true
+    }
+
+    fun clearBoundDevice(context: Context) {
+        prefs(context).edit()
+            .remove(KEY_BOUND_BSSID)
+            .remove(KEY_BOUND_SSID)
+            .apply()
+    }
+
+    /** 未绑定时返回 true；已绑定则必须与当前 BSSID 一致。 */
+    fun matchesBoundDevice(context: Context): Boolean {
+        val bound = boundBssid(context)
+        if (bound.isBlank()) return true
+        return currentBssid(context).equals(bound, ignoreCase = true)
+    }
+
+    /** 设置页展示用：当前设备绑定状态。 */
+    fun boundDeviceText(context: Context): String {
+        val bound = boundBssid(context)
+        if (bound.isBlank()) return "设备绑定：未绑定（仅按固件指纹识别）"
+        val ssid = prefs(context).getString(KEY_BOUND_SSID, "").orEmpty()
+        val match = matchesBoundDevice(context)
+        return "设备绑定：${if (ssid.isNotBlank()) "$ssid · " else ""}$bound（${if (match) "当前匹配" else "当前不匹配"}）"
+    }
+
     /**
-     * 是否连在目标设备 MiFi-281F 上：WiFi + 固件指纹匹配。
+     * 是否连在目标设备 MiFi-281F 上：WiFi + 固件指纹匹配 + 可选 BSSID 绑定。
      * 指纹结果带缓存；探测失败只缓存 2 分钟，避免设备重启后长时间误判为"非目标"。
      */
     fun isTargetNetwork(context: Context): Boolean {
-        if (!isWifi(context)) return false
+        if (!isWifi(context) || !matchesBoundDevice(context)) return false
         val prefs = prefs(context)
         val now = System.currentTimeMillis()
         val at = prefs.getLong(KEY_TARGET_AT, 0L)
@@ -171,7 +300,7 @@ object SmartScheduler {
 
     /** 强制实时探测目标设备：所有重置入口执行前使用，避免缓存导致切网后误重置。 */
     fun isTargetNetworkFresh(context: Context): Boolean {
-        if (!isWifi(context)) return false
+        if (!isWifi(context) || !matchesBoundDevice(context)) return false
         return refreshTarget(context)
     }
 
@@ -186,7 +315,7 @@ object SmartScheduler {
 
     /** UI 展示用：只读缓存，绝不发网络请求（状态每秒刷新）。 */
     fun isTargetCached(context: Context): Boolean {
-        if (!isWifi(context)) return false
+        if (!isWifi(context) || !matchesBoundDevice(context)) return false
         val prefs = prefs(context)
         val at = prefs.getLong(KEY_TARGET_AT, 0L)
         if (at <= 0L) return true
@@ -260,6 +389,9 @@ object SmartScheduler {
             .putInt(KEY_INVALID_STREAK, 0)
             .putLong(KEY_PROTECT_UNTIL, 0L)
             .putBoolean(KEY_VERIFY_PENDING, false)
+            .remove(KEY_BURST_STEP)
+            .remove(KEY_BURST_TARGET)
+            .remove(KEY_BURST_PEAKS)
             .apply()
     }
 
@@ -278,11 +410,70 @@ object SmartScheduler {
         return (protectMs(context) shl streak).coerceAtMost(MAX_COOLDOWN_MS)
     }
 
-    /** 保护期内、冷却中或今日已达上限时，不允许执行自动重置。 */
+    /** 记录最近 N 次重置时间，用于自学习固定周期建议。 */
+    fun noteResetHistory(context: Context, now: Long = System.currentTimeMillis()) {
+        val prefs = prefs(context)
+        val history = prefs.getString(KEY_RESET_HISTORY, "").orEmpty()
+            .split(',')
+            .mapNotNull { it.toLongOrNull() }
+            .filter { it > 0L }
+            .takeLast(MAX_RESET_HISTORY - 1)
+            .toMutableList()
+        history.add(now)
+        prefs.edit().putString(KEY_RESET_HISTORY, history.joinToString(",")).apply()
+    }
+
+    /**
+     * 自学习周期建议：取最近重置间隔的中位数，再留出 20% 余量（提前重置），
+     * 过滤掉过短（<5 分钟）与离群（>24 小时）的间隔。至少 3 次重置才给建议。
+     */
+    fun suggestIntervalMinutes(context: Context): Int? {
+        val times = prefs(context).getString(KEY_RESET_HISTORY, "").orEmpty()
+            .split(',')
+            .mapNotNull { it.toLongOrNull() }
+            .filter { it > 0L }
+            .sorted()
+        if (times.size < 3) return null
+        val gaps = times.zipWithNext { a, b -> b - a }
+            .filter { it >= 5 * 60_000L && it <= 24 * 60 * 60_000L }
+        if (gaps.isEmpty()) return null
+        val median = gaps.sorted()[gaps.size / 2]
+        val minutes = Math.ceil(median * 0.8 / (5 * 60_000L)).toInt() * 5
+        return minutes.coerceIn(AlarmScheduler.MIN_INTERVAL_MINUTES, AlarmScheduler.MAX_INTERVAL_MINUTES)
+    }
+
+    fun suggestIntervalText(context: Context): String {
+        val minutes = suggestIntervalMinutes(context)
+            ?: return "自学习建议 · 至少 3 次重置后可用"
+        return "自学习建议：${Utils.intervalLabel(minutes)}（点击应用）"
+    }
+
+    /** 免打扰：默认 23:00 ~ 07:00，可配置；跨夜时段正确处理。 */
+    fun dndEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_DND_ENABLED, false)
+
+    fun dndStartMinute(context: Context): Int =
+        intPref(context, KEY_DND_START_MIN, 23 * 60).coerceIn(0, 1439)
+
+    fun dndEndMinute(context: Context): Int =
+        intPref(context, KEY_DND_END_MIN, 7 * 60).coerceIn(0, 1439)
+
+    fun isQuietHours(context: Context, now: Long = System.currentTimeMillis()): Boolean {
+        if (!dndEnabled(context)) return false
+        val cal = Calendar.getInstance().apply { timeInMillis = now }
+        val minute = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
+        val start = dndStartMinute(context)
+        val end = dndEndMinute(context)
+        if (start == end) return false
+        return if (start < end) minute in start until end else minute >= start || minute < end
+    }
+
+    /** 保护期内、冷却中、免打扰或今日已达上限时，不允许执行自动重置。 */
     fun canReset(context: Context): Boolean {
         val prefs = prefs(context)
         val now = System.currentTimeMillis()
         if (now < prefs.getLong(KEY_PROTECT_UNTIL, 0L)) return false
+        if (isQuietHours(context, now)) return false
         val last = prefs.getLong(KEY_LAST_SMART_RESET, 0L)
         if (now - last < cooldownMs(context)) return false
         val today = SimpleDateFormat("yyyyMMdd", Locale.getDefault()).format(Date())
@@ -309,7 +500,11 @@ object SmartScheduler {
             .putBoolean(KEY_VERIFY_PENDING, true)
             .putLong(KEY_LAST_TOTAL, totalBytes())
             .putLong(KEY_LAST_AT, now)
+            .remove(KEY_BURST_STEP)
+            .remove(KEY_BURST_TARGET)
+            .remove(KEY_BURST_PEAKS)
             .apply()
+        noteResetHistory(context, now)
         AlarmScheduler.markReset(context, now)
         // 智能重置是固定周期之外的提前重置：同步把周期基准推到此刻，
         // 并重新排程固定闹钟，避免旧的周期闹钟在保护期内重复触发。
@@ -331,7 +526,11 @@ object SmartScheduler {
             .putBoolean(KEY_VERIFY_PENDING, true)
             .putLong(KEY_LAST_TOTAL, totalBytes())
             .putLong(KEY_LAST_AT, now)
+            .remove(KEY_BURST_STEP)
+            .remove(KEY_BURST_TARGET)
+            .remove(KEY_BURST_PEAKS)
             .apply()
+        noteResetHistory(context, now)
         if (isEnabled(context)) scheduleSample(context, protect)
     }
 
@@ -369,6 +568,14 @@ object SmartScheduler {
         if (last > 0L && remaining > 0L) {
             val extra = if (invalidStreak(context) > 0) "（重置未恢复，已延长）" else ""
             return "冷却中 · 剩余 ${remaining / 60_000L + 1} 分钟$extra"
+        }
+        if (isQuietHours(context, now)) return "免打扰时段 · 不自动重置"
+        val step = prefs.getInt(KEY_BURST_STEP, 0)
+        val target = prefs.getInt(KEY_BURST_TARGET, 0)
+        if (step > 0 && target > 0) {
+            val peaks = prefs.getInt(KEY_BURST_PEAKS, 0)
+            val tolerance = peakTolerance(context)
+            return "逐秒检测中 · $step/$target 秒 · 达标 $peaks 次（容忍 $tolerance%）"
         }
         val suspect = suspectSince(context)
         if (suspect > 0L) {

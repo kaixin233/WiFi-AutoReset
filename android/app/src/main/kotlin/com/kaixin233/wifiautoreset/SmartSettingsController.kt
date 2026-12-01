@@ -2,14 +2,17 @@ package com.kaixin233.wifiautoreset
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.app.TimePickerDialog
 import android.content.Intent
 import android.view.View
 import android.widget.Switch
 import android.widget.TextView
+import android.widget.Toast
 
 /**
- * 智能辅助的细粒度设置弹窗：阈值、持续低速时长、保护期、每日上限、
- * 大流量应用与各项检测开关。修改立即写入 SharedPreferences，下个采样周期生效。
+ * 智能辅助的细粒度设置弹窗：阈值、持续低速时长、峰值容忍度、保护期、每日上限、
+ * 大流量应用、免打扰时段、设备绑定、设置导入导出与各项检测开关。
+ * 修改立即写入 SharedPreferences，下个采样周期生效。
  */
 class SmartSettingsController(private val activity: Activity) {
 
@@ -32,6 +35,10 @@ class SmartSettingsController(private val activity: Activity) {
         bindSwitch(view, R.id.switch_confirm_undo, SmartScheduler.confirmUndo(activity)) {
             SmartScheduler.prefs(activity).edit()
                 .putBoolean(SmartScheduler.KEY_CONFIRM_UNDO, it).apply()
+        }
+        bindSwitch(view, R.id.switch_dnd, SmartScheduler.dndEnabled(activity)) {
+            SmartScheduler.prefs(activity).edit()
+                .putBoolean(SmartScheduler.KEY_DND_ENABLED, it).apply()
         }
 
         view.find<TextView>(R.id.text_threshold).setOnClickListener {
@@ -58,6 +65,21 @@ class SmartSettingsController(private val activity: Activity) {
             ) { index ->
                 SmartScheduler.prefs(activity).edit()
                     .putInt(SmartScheduler.KEY_BURST_SECONDS, options[index]).apply()
+                refresh(view)
+            }
+        }
+        view.find<TextView>(R.id.text_peak).setOnClickListener {
+            val options = SmartScheduler.PEAK_TOLERANCE_OPTIONS
+            val labels = options.map {
+                if (it == 0) "0%（严格：任一秒达标即放弃）" else "$it%（允许少量瞬时峰值）"
+            }.toTypedArray()
+            choose(
+                "峰值容忍度",
+                labels,
+                options.indexOf(SmartScheduler.peakTolerance(activity)).coerceAtLeast(0),
+            ) { index ->
+                SmartScheduler.prefs(activity).edit()
+                    .putInt(SmartScheduler.KEY_PEAK_TOLERANCE, options[index]).apply()
                 refresh(view)
             }
         }
@@ -90,6 +112,57 @@ class SmartSettingsController(private val activity: Activity) {
         view.find<TextView>(R.id.text_heavy_apps).setOnClickListener {
             activity.startActivity(Intent(activity, HeavyAppsActivity::class.java))
         }
+        view.find<TextView>(R.id.text_dnd_start).setOnClickListener {
+            pickTime(SmartScheduler.dndStartMinute(activity)) { minute ->
+                SmartScheduler.prefs(activity).edit()
+                    .putInt(SmartScheduler.KEY_DND_START_MIN, minute).apply()
+                refresh(view)
+            }
+        }
+        view.find<TextView>(R.id.text_dnd_end).setOnClickListener {
+            pickTime(SmartScheduler.dndEndMinute(activity)) { minute ->
+                SmartScheduler.prefs(activity).edit()
+                    .putInt(SmartScheduler.KEY_DND_END_MIN, minute).apply()
+                refresh(view)
+            }
+        }
+        view.find<TextView>(R.id.text_bound_device).setOnClickListener {
+            if (!SmartScheduler.hasWifiInfoPermission(activity)) {
+                activity.requestPermissions(
+                    SmartScheduler.wifiInfoPermissions(),
+                    MainActivity.REQ_WIFI_INFO,
+                )
+                Toast.makeText(activity, "请先授予「附近设备 / 位置信息」权限以读取 WiFi 名称", Toast.LENGTH_LONG).show()
+                return@setOnClickListener
+            }
+            val ok = SmartScheduler.bindCurrentDevice(activity)
+            Toast.makeText(
+                activity,
+                if (ok) "已绑定当前 WiFi 设备，之后仅在该设备下重置" else "读取不到当前 WiFi，请连接后重试",
+                Toast.LENGTH_SHORT,
+            ).show()
+            refresh(view)
+        }
+        view.find<TextView>(R.id.text_unbind_device).setOnClickListener {
+            SmartScheduler.clearBoundDevice(activity)
+            Toast.makeText(activity, "已解除绑定，恢复仅按固件指纹识别", Toast.LENGTH_SHORT).show()
+            refresh(view)
+        }
+        view.find<TextView>(R.id.text_export).setOnClickListener {
+            val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "application/json"
+                putExtra(Intent.EXTRA_TITLE, "wifi_auto_reset_settings.json")
+            }
+            activity.startActivityForResult(intent, MainActivity.REQ_EXPORT)
+        }
+        view.find<TextView>(R.id.text_import).setOnClickListener {
+            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "application/json"
+            }
+            activity.startActivityForResult(intent, MainActivity.REQ_IMPORT)
+        }
 
         AlertDialog.Builder(activity)
             .setTitle("智能辅助设置")
@@ -121,16 +194,33 @@ class SmartSettingsController(private val activity: Activity) {
             .show()
     }
 
+    private fun pickTime(initialMinute: Int, onPicked: (Int) -> Unit) {
+        TimePickerDialog(
+            activity,
+            { _, hour, minute -> onPicked(hour * 60 + minute) },
+            initialMinute / 60,
+            initialMinute % 60,
+            true,
+        ).show()
+    }
+
     private fun refresh(view: View) {
         view.find<TextView>(R.id.text_threshold).text =
             "限速阈值：${SmartScheduler.lowKb(activity)} KB/s（上下行合计）"
         view.find<TextView>(R.id.text_burst).text =
             "持续低速时长：${SmartScheduler.burstSeconds(activity)} 秒"
+        view.find<TextView>(R.id.text_peak).text =
+            "峰值容忍度：${SmartScheduler.peakTolerance(activity)}%"
         view.find<TextView>(R.id.text_protect).text =
             "重置后保护期：${SmartScheduler.protectMinutes(activity)} 分钟"
         view.find<TextView>(R.id.text_daily).text =
             "每日智能重置上限：${SmartScheduler.dailyLimit(activity)} 次"
         view.find<TextView>(R.id.text_heavy_apps).text =
             "选择大流量应用（已选 ${SmartScheduler.heavyPackages(activity).size} 个）"
+        view.find<TextView>(R.id.text_dnd_start).text =
+            "免打扰开始：${SmartScheduler.minuteLabel(SmartScheduler.dndStartMinute(activity))}"
+        view.find<TextView>(R.id.text_dnd_end).text =
+            "免打扰结束：${SmartScheduler.minuteLabel(SmartScheduler.dndEndMinute(activity))}"
+        view.find<TextView>(R.id.text_bound_device).text = SmartScheduler.boundDeviceText(activity)
     }
 }

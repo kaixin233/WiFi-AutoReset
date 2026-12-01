@@ -62,6 +62,12 @@ class AlarmReceiver : BroadcastReceiver() {
             AlarmScheduler.schedule(app)
             return
         }
+        // 免打扰时段：固定周期静默跳过，仅顺延计时基准，不写日志、不发通知。
+        if (SmartScheduler.isQuietHours(app)) {
+            AlarmScheduler.markReset(app)
+            AlarmScheduler.schedule(app)
+            return
+        }
         // 执行真实恢复出厂。
         MifiClient.factoryReset()
         AppLog.append(app, LogEntry(LogEntry.now(), "恢复出厂设置", "成功"))

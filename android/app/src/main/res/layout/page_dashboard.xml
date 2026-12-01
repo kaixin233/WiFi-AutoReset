@@ -320,6 +320,17 @@
                 android:textSize="14sp"
                 android:textStyle="bold" />
 
+            <TextView
+                android:id="@+id/text_suggest"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:background="?android:attr/selectableItemBackground"
+                android:gravity="center"
+                android:text="自学习建议 · 至少 3 次重置后可用"
+                android:textColor="@color/text_muted"
+                android:textSize="12sp" />
+
             <Button
                 android:id="@+id/btn_smart_settings"
                 android:layout_width="match_parent"

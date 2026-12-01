@@ -2,6 +2,7 @@ package com.kaixin233.wifiautoreset
 
 import android.Manifest
 import android.app.Activity
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Color
@@ -12,6 +13,7 @@ import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
+import android.widget.Toast
 
 /** 纯原生单页主界面：标题栏 + 仪表盘，所有功能集中在一个可滚动页面。 */
 class MainActivity : Activity() {
@@ -55,6 +57,68 @@ class MainActivity : Activity() {
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         OverlayService.requestRelayout(this)
+    }
+
+    /** 系统文件选择器返回后执行设置导入 / 导出。 */
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (resultCode != Activity.RESULT_OK) return
+        val uri = data?.data ?: return
+        if (requestCode != REQ_EXPORT && requestCode != REQ_IMPORT) return
+        Utils.async(
+            {
+                if (requestCode == REQ_EXPORT) {
+                    SettingsBackup.export(this, uri)
+                } else {
+                    val result = SettingsBackup.import(this, uri)
+                    applyImportedSettings()
+                    result
+                }
+            },
+            { value, error ->
+                if (error == null) {
+                    Toast.makeText(this, value ?: "已完成", Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(this, "操作失败：${error.message}", Toast.LENGTH_LONG).show()
+                }
+            },
+        )
+    }
+
+    /** 导入后让闹钟与守护服务立即按新设置生效，无需重启 App。 */
+    private fun applyImportedSettings() {
+        if (AlarmScheduler.isEnabled(this)) {
+            AlarmScheduler.schedule(this)
+        } else {
+            AlarmScheduler.cancel(this)
+        }
+        if (SmartScheduler.isEnabled(this)) {
+            SmartScheduler.resetState(this)
+            SmartScheduler.scheduleSample(this, 5_000L)
+        } else {
+            SmartScheduler.cancelAll(this)
+            SmartScheduler.resetState(this)
+        }
+        if (AlarmScheduler.isEnabled(this) || SmartScheduler.isEnabled(this)) {
+            KeepAliveService.start(this)
+        } else {
+            KeepAliveService.stop(this)
+        }
+    }
+
+    /** WiFi 信息权限（绑定设备）授权完成后，提示用户回到设置页重试绑定。 */
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQ_WIFI_INFO &&
+            grantResults.isNotEmpty() &&
+            grantResults[0] == PackageManager.PERMISSION_GRANTED
+        ) {
+            Toast.makeText(this, "权限已授予，请再次点击「绑定当前 MiFi 设备」", Toast.LENGTH_SHORT).show()
+        }
     }
 
     /** Android 13+ 首次进入时申请通知权限，用于定时任务执行结果提示。 */
@@ -115,5 +179,8 @@ class MainActivity : Activity() {
 
     companion object {
         private const val REQ_NOTIFICATION = 2001
+        const val REQ_WIFI_INFO = 2002
+        const val REQ_EXPORT = 2003
+        const val REQ_IMPORT = 2004
     }
 }

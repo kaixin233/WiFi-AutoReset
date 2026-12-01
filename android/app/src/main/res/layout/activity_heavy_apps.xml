@@ -22,6 +22,34 @@
         android:textColor="@color/primary" />
 
     <TextView
+        android:id="@+id/text_usage_guide"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="10dp"
+        android:text="HyperOS / MIUI 授权路径：设置 → 应用设置 → 应用管理 → 找到本应用 → 权限管理 → 特殊权限 → 查看使用情况。找不到时可在系统设置顶部搜索「使用情况访问」并授予。"
+        android:textColor="@color/text_muted"
+        android:textSize="12sp" />
+
+    <Button
+        android:id="@+id/btn_test_foreground"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:background="@drawable/bg_button_ghost"
+        android:text="自测当前前台应用"
+        android:textAllCaps="false"
+        android:textColor="@color/primary" />
+
+    <TextView
+        android:id="@+id/text_test_result"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="6dp"
+        android:text="自测会读取最近一次前台应用，用于确认授权是否生效。"
+        android:textColor="@color/text_muted"
+        android:textSize="12sp" />
+
+    <TextView
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="10dp"

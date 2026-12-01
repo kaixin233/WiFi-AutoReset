@@ -35,6 +35,36 @@ class HeavyAppsActivity : Activity() {
             ForegroundApps.openSettings(this)
         }
 
+        // 自测：按需查一次最近前台应用，确认授权是否真正生效，避免"授权了却静默跳过"。
+        val testResult = findViewById<TextView>(R.id.text_test_result)
+        findViewById<Button>(R.id.btn_test_foreground).setOnClickListener {
+            if (!ForegroundApps.isGranted(this)) {
+                testResult.text = "未获得使用情况访问权限，请先按上方路径授权。"
+                return@setOnClickListener
+            }
+            testResult.text = "正在读取…"
+            Utils.async(
+                {
+                    val pkg = ForegroundApps.currentPackage(this)
+                    if (pkg == null) {
+                        "读取不到前台事件：请先切到目标应用再自测；部分 ROM 需解锁后才会记录事件。"
+                    } else {
+                        val label = try {
+                            packageManager.getApplicationLabel(
+                                packageManager.getApplicationInfo(pkg, 0),
+                            ).toString()
+                        } catch (_: Exception) {
+                            pkg
+                        }
+                        val chosen = SmartScheduler.heavyPackages(this)
+                        val mark = if (pkg in chosen) "已勾选" else "未勾选，逐秒检测不会通过"
+                        "当前前台：$label（$pkg）· $mark"
+                    }
+                },
+                { value, _ -> testResult.text = value ?: "读取失败" },
+            )
+        }
+
         val selected = SmartScheduler.heavyPackages(this)
         val installed = packageManager.getInstalledPackages(0)
             .filter { (it.applicationInfo?.flags ?: 0) and ApplicationInfo.FLAG_SYSTEM == 0 }

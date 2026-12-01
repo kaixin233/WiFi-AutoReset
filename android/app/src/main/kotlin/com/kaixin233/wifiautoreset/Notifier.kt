@@ -83,8 +83,10 @@ object Notifier {
         manager(context).notify(1001, notification)
     }
 
-    /** 智能策略的低优先级提示：静默、不震动，仅出现在通知栏。 */
+    /** 智能策略的低优先级提示：静默、不震动；免打扰时段完全不打扰。 */
     fun notifyLow(context: Context, title: String, text: String) {
+        if (SmartScheduler.isQuietHours(context)) return
+        if (!canNotify(context)) return
         ensureKeepaliveChannel(context)
         val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             Notification.Builder(context, KEEPALIVE_CHANNEL_ID)
@@ -105,8 +107,9 @@ object Notifier {
         )
     }
 
-    /** 执行前 10 秒的可撤销通知：取消 / 立即重置。 */
+    /** 执行前 10 秒的可撤销通知：取消 / 立即重置；免打扰时段不提示。 */
     fun smartPending(context: Context) {
+        if (SmartScheduler.isQuietHours(context) || !canNotify(context)) return
         ensureKeepaliveChannel(context)
         val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         val cancel = PendingIntent.getBroadcast(

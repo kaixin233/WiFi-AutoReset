@@ -149,7 +149,10 @@ class SmartReceiver : BroadcastReceiver() {
      * 任一秒达标、流量不足或前置条件不满足都取消本轮，避免误判。
      */
     private fun burst(app: Context) {
-        if (!SmartScheduler.isEnabled(app)) return
+        if (!SmartScheduler.isEnabled(app)) {
+            SmartScheduler.clearBurstProgress(app)
+            return
+        }
         if (!SmartScheduler.isTargetNetwork(app)) {
             clearSuspect(app)
             return
@@ -157,6 +160,7 @@ class SmartReceiver : BroadcastReceiver() {
         val power = app.getSystemService(Context.POWER_SERVICE) as? PowerManager
         if (SmartScheduler.skipScreenOff(app) && power?.isInteractive == false) {
             SmartScheduler.prefs(app).edit().putInt(SmartScheduler.KEY_LOW_STREAK, 0).apply()
+            SmartScheduler.clearBurstProgress(app)
             return
         }
 
@@ -170,40 +174,54 @@ class SmartReceiver : BroadcastReceiver() {
                     prefs.edit().putBoolean(SmartScheduler.KEY_USAGE_HINT_SHOWN, true).apply()
                 }
                 prefs.edit().putInt(SmartScheduler.KEY_LOW_STREAK, 0).apply()
+                SmartScheduler.clearBurstProgress(app)
                 return
             }
             val foreground = ForegroundApps.currentPackage(app)
             if (foreground == null || foreground !in heavyPackages) {
                 // 不在大流量应用中：本轮不判定，等下一个 2 分钟窗口。
                 SmartScheduler.prefs(app).edit().putInt(SmartScheduler.KEY_LOW_STREAK, 0).apply()
+                SmartScheduler.clearBurstProgress(app)
                 return
             }
         }
 
         val threshold = SmartScheduler.lowBytesPerSec(app)
         val seconds = SmartScheduler.burstSeconds(app)
-        var last = SmartScheduler.totalBytes()
-        if (last < 0L) return
+        val tolerance = SmartScheduler.peakTolerance(app)
+        val allowedPeaks = seconds * tolerance / 100.0
+        val last = SmartScheduler.totalBytes()
+        if (last < 0L) {
+            SmartScheduler.clearBurstProgress(app)
+            return
+        }
+        SmartScheduler.setBurstProgress(app, 0, seconds, 0)
+        var previous = last
         var accumulated = 0L
-        var peakReached = false
+        var peakSeconds = 0
         for (i in 0 until seconds) {
             SystemClock.sleep(1_000L)
             val current = SmartScheduler.totalBytes()
-            if (current < 0L || current < last) return
-            val delta = current - last
-            last = current
-            accumulated += delta
-            if (delta >= threshold) {
-                peakReached = true
-                break
+            if (current < 0L || current < previous) {
+                SmartScheduler.clearBurstProgress(app)
+                return
             }
+            val delta = current - previous
+            previous = current
+            accumulated += delta
+            if (delta >= threshold) peakSeconds++
+            SmartScheduler.setBurstProgress(app, i + 1, seconds, peakSeconds)
             // 环境变化（切网/关开关）立即中止。
-            if (!SmartScheduler.isEnabled(app) || !SmartScheduler.isTargetNetwork(app)) return
+            if (!SmartScheduler.isEnabled(app) || !SmartScheduler.isTargetNetwork(app)) {
+                SmartScheduler.clearBurstProgress(app)
+                return
+            }
         }
 
-        if (peakReached) {
+        SmartScheduler.clearBurstProgress(app)
+        if (peakSeconds > allowedPeaks) {
             SmartScheduler.prefs(app).edit().putInt(SmartScheduler.KEY_LOW_STREAK, 0).apply()
-            notifyDetect(app, "网速已恢复", "逐秒检测发现高速窗口，本轮不重置")
+            notifyDetect(app, "网速已恢复", "逐秒检测有 $peakSeconds 秒达标（容忍 $tolerance%），本轮不重置")
             return
         }
         if (accumulated < SmartScheduler.BURST_MIN_BYTES) {
@@ -216,7 +234,7 @@ class SmartReceiver : BroadcastReceiver() {
         val prefs = SmartScheduler.prefs(app)
         if (prefs.getLong(SmartScheduler.KEY_SUSPECT_SINCE, 0L) == 0L) {
             prefs.edit().putLong(SmartScheduler.KEY_SUSPECT_SINCE, now).apply()
-            notifyDetect(app, "检测到云控限速", "连续 ${seconds} 秒无高速窗口，正在等待你空闲时重置")
+            notifyDetect(app, "检测到云控限速", "连续 ${seconds} 秒达标 $peakSeconds 次（容忍 $tolerance%），正在等待你空闲时重置")
         }
         SmartScheduler.scheduleCheck(app)
     }
@@ -332,12 +350,18 @@ class SmartReceiver : BroadcastReceiver() {
             .putInt(SmartScheduler.KEY_LOW_STREAK, 0)
             .putBoolean(SmartScheduler.KEY_PENDING_RESET, false)
             .apply()
+        SmartScheduler.clearBurstProgress(app)
     }
 
     /** 执行真实恢复出厂，并刷新保护期、冷却与每日计数。 */
     private fun doReset(app: Context) {
         // 执行前最后一道闸门：实时校验目标设备（判定到执行期间可能已切换 WiFi）。
         if (!SmartScheduler.isTargetNetworkFresh(app)) {
+            clearSuspect(app)
+            return
+        }
+        // 10 秒反悔窗口可能跨越免打扰边界，执行前再校验一次。
+        if (SmartScheduler.isQuietHours(app)) {
             clearSuspect(app)
             return
         }

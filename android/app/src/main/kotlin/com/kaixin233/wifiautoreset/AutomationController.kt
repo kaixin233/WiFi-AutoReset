@@ -84,6 +84,22 @@ class AutomationController(
         view.find<Button>(R.id.btn_smart_settings).setOnClickListener {
             SmartSettingsController(activity).show()
         }
+        view.find<TextView>(R.id.text_suggest).setOnClickListener {
+            val suggested = SmartScheduler.suggestIntervalMinutes(activity)
+            if (suggested == null) {
+                Toast.makeText(activity, "至少需要 3 次重置记录才会给出建议", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            interval = suggested
+            selectPreset(suggested)
+            updateStatus()
+            updateCountdown()
+            Toast.makeText(
+                activity,
+                "已填入建议周期 ${Utils.intervalLabel(suggested)}，请点「保存设置」生效",
+                Toast.LENGTH_SHORT,
+            ).show()
+        }
         view.find<Button>(R.id.btn_save).setOnClickListener { save() }
 
         view.find<Button>(R.id.btn_autostart).setOnClickListener { confirmAutoStart() }
@@ -226,6 +242,7 @@ class AutomationController(
     private fun updateCountdown() {
         // 固定周期倒计时始终按主任务显示；智能辅助状态单独一行展示。
         view.find<TextView>(R.id.text_smart_status).text = SmartScheduler.statusText(activity)
+        view.find<TextView>(R.id.text_suggest).text = SmartScheduler.suggestIntervalText(activity)
         val countdown = view.find<TextView>(R.id.text_countdown)
         val absolute = view.find<TextView>(R.id.text_next_absolute)
         if (!enabled) {
