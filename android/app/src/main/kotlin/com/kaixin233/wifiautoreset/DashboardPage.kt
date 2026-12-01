@@ -34,7 +34,10 @@ class DashboardPage(
         }
 
         view.find<Button>(R.id.btn_factory).setOnClickListener {
-            confirm("恢复出厂设置", "此操作会清空随身 WiFi 全部配置并重启，手机将断网。确认继续？") {
+            confirm("恢复出厂设置", "仅在当前 WiFi 为 MiFi-281F 时执行。此操作会清空随身 WiFi 全部配置并重启，手机将断网。确认继续？") {
+                if (!SmartScheduler.isTargetNetworkFresh(activity.applicationContext)) {
+                    throw IllegalStateException("当前不是 MiFi-281F 的 WiFi，已取消重置")
+                }
                 val body = MifiClient.factoryReset()
                 // 手动重置成功后刷新计时基准并重新排程：倒计时从这一刻重新开始。
                 val app = activity.applicationContext

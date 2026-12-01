@@ -12,52 +12,61 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * 智能策略调控：以「上下行之和 < 500 KB/s」判定云控限速，
- * 并只在用户空闲时执行恢复出厂，尽量不打断使用。
+ * 智能策略调控：默认以「上下行合计 < 1 MB/s」判定云控限速，
+ * 且在大流量应用前台、亮屏时逐秒确认没有任何一秒达到阈值，才判定被云控。
  *
- * 两道安全闸门：
+ * 三道安全闸门：
  * 1. 仅在 MiFi-281F（固件指纹 realm=Highwmg）下检测与重置，其它 WiFi 完全不介入；
- * 2. 重置后 30 分钟保护期 + 成效核验，连续无效则指数退避，避免频繁无效重置。
+ * 2. 重置后保护期 + 成效核验，连续无效则指数退避；
+ * 3. 逐秒采样要求大流量应用前台且确有流量，避免后台低流量误判。
  *
- * 采样用非精确闹钟 + 内核计数器差值，无轮询线程；设备指纹探测带缓存。
+ * 采样用非精确闹钟 + 内核计数器差值，无常驻轮询；设备指纹探测带缓存。
  */
 object SmartScheduler {
     const val ACTION_SAMPLE = "com.kaixin233.wifiautoreset.ACTION_SMART_SAMPLE"
     const val ACTION_VERIFY = "com.kaixin233.wifiautoreset.ACTION_SMART_VERIFY"
+    const val ACTION_BURST = "com.kaixin233.wifiautoreset.ACTION_SMART_BURST"
     const val ACTION_CHECK = "com.kaixin233.wifiautoreset.ACTION_SMART_CHECK"
     const val ACTION_FINAL = "com.kaixin233.wifiautoreset.ACTION_SMART_FINAL"
     const val ACTION_CANCEL = "com.kaixin233.wifiautoreset.ACTION_SMART_CANCEL"
 
-    /** 限速阈值：500 KB/s（字节）。 */
-    const val LOW_BYTES_PER_SEC = 500L * 1024L
+    /** 默认限速阈值：上下行合计 1 MB/s。 */
+    const val DEFAULT_LOW_KB = 1024L
     /** 有效窗口：2 分钟内至少 10 MB 流量，排除待机与轻浏览。 */
     const val VALID_WINDOW_BYTES = 10L * 1024L * 1024L
     /** 恢复判定：1.5 MB/s。 */
     const val RECOVER_BYTES_PER_SEC = 1536L * 1024L
     /** 判定为空闲的低流量门槛：30 KB/s。 */
     const val IDLE_BYTES_PER_SEC = 30L * 1024L
+    /** 逐秒采样时，至少要有 2 MB 流量才认为是真的在大流量使用。 */
+    const val BURST_MIN_BYTES = 2L * 1024L * 1024L
 
     const val SAMPLE_INTERVAL_MS = 2 * 60_000L
     const val VERIFY_DELAY_MS = 30_000L
     const val CHECK_INTERVAL_MS = 30_000L
     const val USER_DELAY_MS = 10_000L
-    /** 重置后保护期：这段时间内必定正常网速，既不检测也不重置。 */
-    const val PROTECT_MS = 30 * 60_000L
-    /** 基础冷却 = 保护期；核验失败后按 2 的幂延长，上限 12 小时。 */
-    const val BASE_COOLDOWN_MS = PROTECT_MS
+    /** 默认保护期：30 分钟。 */
+    const val DEFAULT_PROTECT_MINUTES = 30
     const val MAX_COOLDOWN_MS = 12 * 60 * 60_000L
     const val MAX_INVALID_STREAK = 5
     const val MAX_WAIT_MS = 15 * 60_000L
-    const val DAILY_LIMIT = 3
+    const val DEFAULT_DAILY_LIMIT = 3
     /** 设备指纹缓存：命中时 15 分钟；未命中时 2 分钟，便于设备重启后快速恢复。 */
     const val TARGET_TTL_MS = 15 * 60_000L
     const val TARGET_FAIL_TTL_MS = 2 * 60_000L
+
+    /** 可选项：限速阈值 KB/s、持续低速秒数、保护期分钟、每日上限。 */
+    val THRESHOLD_OPTIONS = longArrayOf(512L, 1024L, 2048L, 3072L)
+    val BURST_SECONDS_OPTIONS = intArrayOf(5, 10, 20, 30, 60, 120)
+    val PROTECT_MINUTES_OPTIONS = intArrayOf(15, 30, 60, 120)
+    val DAILY_LIMIT_OPTIONS = intArrayOf(1, 2, 3, 5, 8)
 
     private const val REQ_SAMPLE = 2101
     private const val REQ_VERIFY = 2102
     private const val REQ_CHECK = 2103
     private const val REQ_FINAL = 2104
     private const val REQ_CANCEL = 2105
+    private const val REQ_BURST = 2106
 
     const val KEY_SMART_ENABLED = "smart_enabled"
     const val KEY_LAST_TOTAL = "smart_last_total"
@@ -76,6 +85,18 @@ object SmartScheduler {
     const val KEY_TARGET_OK = "smart_target_ok"
     const val KEY_TARGET_AT = "smart_target_at"
 
+    // 细粒度设置
+    const val KEY_LOW_KB = "smart_low_kb"
+    const val KEY_BURST_SECONDS = "smart_burst_seconds"
+    const val KEY_PROTECT_MINUTES = "smart_protect_minutes"
+    const val KEY_DAILY_LIMIT = "smart_daily_limit"
+    const val KEY_HEAVY_ONLY = "smart_heavy_only"
+    const val KEY_SKIP_SCREEN_OFF = "smart_skip_screenoff"
+    const val KEY_NOTIFY_DETECT = "smart_notify_detect"
+    const val KEY_CONFIRM_UNDO = "smart_confirm_undo"
+    const val KEY_HEAVY_PACKAGES = "smart_heavy_packages"
+    const val KEY_USAGE_HINT_SHOWN = "smart_usage_hint_shown"
+
     fun prefs(context: Context) = AlarmScheduler.prefs(context)
 
     fun isEnabled(context: Context): Boolean =
@@ -83,6 +104,45 @@ object SmartScheduler {
 
     fun setEnabled(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_SMART_ENABLED, enabled).apply()
+    }
+
+    private fun intPref(context: Context, key: String, default: Int): Int =
+        prefs(context).getInt(key, default)
+
+    /** 当前限速阈值（字节/秒）。 */
+    fun lowBytesPerSec(context: Context): Long =
+        prefs(context).getLong(KEY_LOW_KB, DEFAULT_LOW_KB).coerceIn(128L, 8192L) * 1024L
+
+    fun lowKb(context: Context): Long = lowBytesPerSec(context) / 1024L
+
+    fun burstSeconds(context: Context): Int =
+        intPref(context, KEY_BURST_SECONDS, 10).coerceIn(5, 120)
+
+    fun protectMinutes(context: Context): Int =
+        intPref(context, KEY_PROTECT_MINUTES, DEFAULT_PROTECT_MINUTES).coerceIn(5, 240)
+
+    fun protectMs(context: Context): Long = protectMinutes(context) * 60_000L
+
+    fun dailyLimit(context: Context): Int =
+        intPref(context, KEY_DAILY_LIMIT, DEFAULT_DAILY_LIMIT).coerceIn(1, 8)
+
+    fun heavyOnly(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_HEAVY_ONLY, true)
+
+    fun skipScreenOff(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_SKIP_SCREEN_OFF, true)
+
+    fun notifyDetect(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_NOTIFY_DETECT, true)
+
+    fun confirmUndo(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_CONFIRM_UNDO, true)
+
+    fun heavyPackages(context: Context): Set<String> =
+        prefs(context).getStringSet(KEY_HEAVY_PACKAGES, emptySet()) ?: emptySet()
+
+    fun setHeavyPackages(context: Context, packages: Set<String>) {
+        prefs(context).edit().putStringSet(KEY_HEAVY_PACKAGES, packages).apply()
     }
 
     /** 当前网络是否为 WiFi；不是 WiFi 时不做任何限速判断。 */
@@ -106,10 +166,20 @@ object SmartScheduler {
         val ok = prefs.getBoolean(KEY_TARGET_OK, false)
         val ttl = if (ok) TARGET_TTL_MS else TARGET_FAIL_TTL_MS
         if (at > 0L && now - at < ttl) return ok
+        return refreshTarget(context)
+    }
+
+    /** 强制实时探测目标设备：所有重置入口执行前使用，避免缓存导致切网后误重置。 */
+    fun isTargetNetworkFresh(context: Context): Boolean {
+        if (!isWifi(context)) return false
+        return refreshTarget(context)
+    }
+
+    private fun refreshTarget(context: Context): Boolean {
         val fresh = MifiClient.isTargetDevice()
-        prefs.edit()
+        prefs(context).edit()
             .putBoolean(KEY_TARGET_OK, fresh)
-            .putLong(KEY_TARGET_AT, now)
+            .putLong(KEY_TARGET_AT, System.currentTimeMillis())
             .apply()
         return fresh
     }
@@ -156,6 +226,9 @@ object SmartScheduler {
     fun scheduleVerify(context: Context, delayMillis: Long = VERIFY_DELAY_MS) =
         alarm(context, ACTION_VERIFY, REQ_VERIFY, delayMillis)
 
+    fun scheduleBurst(context: Context, delayMillis: Long = 2_000L) =
+        alarm(context, ACTION_BURST, REQ_BURST, delayMillis)
+
     fun scheduleCheck(context: Context, delayMillis: Long = CHECK_INTERVAL_MS) =
         alarm(context, ACTION_CHECK, REQ_CHECK, delayMillis)
 
@@ -167,6 +240,7 @@ object SmartScheduler {
         listOf(
             pending(context, ACTION_SAMPLE, REQ_SAMPLE),
             pending(context, ACTION_VERIFY, REQ_VERIFY),
+            pending(context, ACTION_BURST, REQ_BURST),
             pending(context, ACTION_CHECK, REQ_CHECK),
             pending(context, ACTION_FINAL, REQ_FINAL),
             pending(context, ACTION_CANCEL, REQ_CANCEL),
@@ -198,10 +272,10 @@ object SmartScheduler {
     fun protectUntil(context: Context): Long =
         prefs(context).getLong(KEY_PROTECT_UNTIL, 0L)
 
-    /** 连续核验失败越多，下次允许重置的间隔越长（30 分 → 1 时 → 2 时 … 上限 12 时）。 */
+    /** 连续核验失败越多，下次允许重置的间隔越长（保护期起算，×2 递增，上限 12 时）。 */
     fun cooldownMs(context: Context): Long {
         val streak = invalidStreak(context).coerceIn(0, MAX_INVALID_STREAK)
-        return (BASE_COOLDOWN_MS shl streak).coerceAtMost(MAX_COOLDOWN_MS)
+        return (protectMs(context) shl streak).coerceAtMost(MAX_COOLDOWN_MS)
     }
 
     /** 保护期内、冷却中或今日已达上限时，不允许执行自动重置。 */
@@ -213,7 +287,7 @@ object SmartScheduler {
         if (now - last < cooldownMs(context)) return false
         val today = SimpleDateFormat("yyyyMMdd", Locale.getDefault()).format(Date())
         if (prefs.getString(KEY_DAILY_DAY, "") != today) return true
-        return prefs.getInt(KEY_DAILY_COUNT, 0) < DAILY_LIMIT
+        return prefs.getInt(KEY_DAILY_COUNT, 0) < dailyLimit(context)
     }
 
     /** 记录一次智能重置：进入保护期，并安排在保护期末做成效核验。 */
@@ -223,6 +297,7 @@ object SmartScheduler {
         val sameDay = prefs.getString(KEY_DAILY_DAY, "") == today
         val count = if (sameDay) prefs.getInt(KEY_DAILY_COUNT, 0) + 1 else 1
         val now = System.currentTimeMillis()
+        val protect = protectMs(context)
         prefs.edit()
             .putLong(KEY_LAST_SMART_RESET, now)
             .putString(KEY_DAILY_DAY, today)
@@ -230,7 +305,7 @@ object SmartScheduler {
             .putInt(KEY_LOW_STREAK, 0)
             .putLong(KEY_SUSPECT_SINCE, 0L)
             .putBoolean(KEY_PENDING_RESET, false)
-            .putLong(KEY_PROTECT_UNTIL, now + PROTECT_MS)
+            .putLong(KEY_PROTECT_UNTIL, now + protect)
             .putBoolean(KEY_VERIFY_PENDING, true)
             .putLong(KEY_LAST_TOTAL, totalBytes())
             .putLong(KEY_LAST_AT, now)
@@ -239,24 +314,25 @@ object SmartScheduler {
         // 智能重置是固定周期之外的提前重置：同步把周期基准推到此刻，
         // 并重新排程固定闹钟，避免旧的周期闹钟在保护期内重复触发。
         if (AlarmScheduler.isEnabled(context)) AlarmScheduler.schedule(context)
-        scheduleSample(context, PROTECT_MS)
+        scheduleSample(context, protect)
     }
 
     /** 手动重置或固定周期重置后：刷新保护期与计数，并从新的起点开始核验。 */
     fun noteExternalReset(context: Context) {
         val now = System.currentTimeMillis()
+        val protect = protectMs(context)
         prefs(context).edit()
             .putLong(KEY_LAST_SMART_RESET, now)
             .putInt(KEY_LOW_STREAK, 0)
             .putLong(KEY_SUSPECT_SINCE, 0L)
             .putBoolean(KEY_PENDING_RESET, false)
             .putInt(KEY_INVALID_STREAK, 0)
-            .putLong(KEY_PROTECT_UNTIL, now + PROTECT_MS)
+            .putLong(KEY_PROTECT_UNTIL, now + protect)
             .putBoolean(KEY_VERIFY_PENDING, true)
             .putLong(KEY_LAST_TOTAL, totalBytes())
             .putLong(KEY_LAST_AT, now)
             .apply()
-        if (isEnabled(context)) scheduleSample(context, PROTECT_MS)
+        if (isEnabled(context)) scheduleSample(context, protect)
     }
 
     /** 核验成功：网速已恢复，退避计数归零。 */

@@ -56,6 +56,12 @@ class AlarmReceiver : BroadcastReceiver() {
     }
 
     private fun runTask(app: Context) {
+        // 全局闸门：只在 MiFi-281F 上执行重置，其它 WiFi 静默跳过并继续排程。
+        if (!SmartScheduler.isTargetNetworkFresh(app)) {
+            AppLog.append(app, LogEntry(LogEntry.now(), "定时重置", "跳过：非 MiFi-281F"))
+            AlarmScheduler.schedule(app)
+            return
+        }
         // 执行真实恢复出厂。
         MifiClient.factoryReset()
         AppLog.append(app, LogEntry(LogEntry.now(), "恢复出厂设置", "成功"))

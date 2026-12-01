@@ -321,10 +321,20 @@
                 android:textStyle="bold" />
 
             <Button
+                android:id="@+id/btn_smart_settings"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:background="@drawable/bg_button_ghost"
+                android:text="智能检测详细设置"
+                android:textAllCaps="false"
+                android:textColor="@color/primary" />
+
+            <Button
                 android:id="@+id/btn_save"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="12dp"
+                android:layout_marginTop="8dp"
                 android:background="@drawable/bg_button"
                 android:text="保存设置"
                 android:textAllCaps="false"

@@ -81,6 +81,9 @@ class AutomationController(
             }
         }
         view.find<RadioButton>(R.id.chip_custom).setOnClickListener { showCustomDialog() }
+        view.find<Button>(R.id.btn_smart_settings).setOnClickListener {
+            SmartSettingsController(activity).show()
+        }
         view.find<Button>(R.id.btn_save).setOnClickListener { save() }
 
         view.find<Button>(R.id.btn_autostart).setOnClickListener { confirmAutoStart() }

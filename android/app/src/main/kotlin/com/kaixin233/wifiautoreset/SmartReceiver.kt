@@ -4,11 +4,13 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.os.PowerManager
+import android.os.SystemClock
 
 /**
  * 智能策略调控的闹钟接收器。
  *
- * 采样 → 连续 2 次低速 → 30 秒复核 → 等待空闲 → 执行重置，
+ * 2 分钟窗口采样 → 连续 2 次低速 → 亮屏 + 大流量应用前台逐秒采样 →
+ * 持续低流量确认疑似 → 30 秒空闲检查 → 执行重置，
  * 每一步都由系统闹钟驱动，持有短暂 WakeLock 保证后台执行完成。
  * 只在目标设备 MiFi-281F 上工作；重置后先过保护期再核验成效。
  */
@@ -19,6 +21,7 @@ class SmartReceiver : BroadcastReceiver() {
         if (action !in setOf(
                 SmartScheduler.ACTION_SAMPLE,
                 SmartScheduler.ACTION_VERIFY,
+                SmartScheduler.ACTION_BURST,
                 SmartScheduler.ACTION_CHECK,
                 SmartScheduler.ACTION_FINAL,
                 SmartScheduler.ACTION_CANCEL,
@@ -40,6 +43,7 @@ class SmartReceiver : BroadcastReceiver() {
                     when (action) {
                         SmartScheduler.ACTION_SAMPLE -> sample(app)
                         SmartScheduler.ACTION_VERIFY -> verify(app)
+                        SmartScheduler.ACTION_BURST -> burst(app)
                         SmartScheduler.ACTION_CHECK -> checkIdle(app)
                         SmartScheduler.ACTION_FINAL -> {
                             if (SmartScheduler.prefs(app).getBoolean(SmartScheduler.KEY_PENDING_RESET, false)) {
@@ -61,6 +65,11 @@ class SmartReceiver : BroadcastReceiver() {
             },
             { /* 结果均在后台线程处理，UI 回调无需操作 */ },
         )
+    }
+
+    /** 仅在用户开启「检测到限速时通知」时提示。 */
+    private fun notifyDetect(app: Context, title: String, text: String) {
+        if (SmartScheduler.notifyDetect(app)) Notifier.notifyLow(app, title, text)
     }
 
     /** 每 2 分钟：累计流量差值 → 平均速率。熄屏与保护期不做限速判定。 */
@@ -109,28 +118,106 @@ class SmartReceiver : BroadcastReceiver() {
             return
         }
 
-        // 熄屏后系统可能限制后台网络请求，速率天然偏低，不能作为云控判据。
+        // 熄屏后系统可能限制后台网络请求，速率天然偏低，不能作为云控判据（可配置）。
         val power = app.getSystemService(Context.POWER_SERVICE) as? PowerManager
-        if (power?.isInteractive == false) {
+        if (SmartScheduler.skipScreenOff(app) && power?.isInteractive == false) {
             prefs.edit().putInt(SmartScheduler.KEY_LOW_STREAK, 0).apply()
             return
         }
 
+        val threshold = SmartScheduler.lowBytesPerSec(app)
         val valid = bytes >= SmartScheduler.VALID_WINDOW_BYTES
-        val low = avg < SmartScheduler.LOW_BYTES_PER_SEC
+        val low = avg < threshold
         if (valid && low) {
             val streak = prefs.getInt(SmartScheduler.KEY_LOW_STREAK, 0) + 1
             prefs.edit().putInt(SmartScheduler.KEY_LOW_STREAK, streak).apply()
-            if (streak >= 2) SmartScheduler.scheduleVerify(app)
+            if (streak >= 2) SmartScheduler.scheduleBurst(app)
         } else {
             prefs.edit().putInt(SmartScheduler.KEY_LOW_STREAK, 0).apply()
             if (valid && avg >= SmartScheduler.RECOVER_BYTES_PER_SEC &&
                 SmartScheduler.suspectSince(app) > 0L
             ) {
                 clearSuspect(app)
-                Notifier.notifyLow(app, "网速已恢复", "本轮智能重置已取消")
+                notifyDetect(app, "网速已恢复", "本轮智能重置已取消")
             }
         }
+    }
+
+    /**
+     * 逐秒采样：在亮屏、大流量应用前台时，连续 N 秒（可配置）确认
+     * 没有任何一秒达到限速阈值，且期间确有流量，才判定云控。
+     * 任一秒达标、流量不足或前置条件不满足都取消本轮，避免误判。
+     */
+    private fun burst(app: Context) {
+        if (!SmartScheduler.isEnabled(app)) return
+        if (!SmartScheduler.isTargetNetwork(app)) {
+            clearSuspect(app)
+            return
+        }
+        val power = app.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        if (SmartScheduler.skipScreenOff(app) && power?.isInteractive == false) {
+            SmartScheduler.prefs(app).edit().putInt(SmartScheduler.KEY_LOW_STREAK, 0).apply()
+            return
+        }
+
+        val heavyPackages = SmartScheduler.heavyPackages(app)
+        if (SmartScheduler.heavyOnly(app)) {
+            if (!ForegroundApps.isGranted(app)) {
+                val prefs = SmartScheduler.prefs(app)
+                if (!prefs.getBoolean(SmartScheduler.KEY_USAGE_HINT_SHOWN, false)) {
+                    notifyDetect(app, "需要使用情况访问", "授权后才能识别大流量应用前台状态")
+                    prefs.edit().putBoolean(SmartScheduler.KEY_USAGE_HINT_SHOWN, true).apply()
+                }
+                prefs.edit().putInt(SmartScheduler.KEY_LOW_STREAK, 0).apply()
+                return
+            }
+            val foreground = ForegroundApps.currentPackage(app)
+            if (foreground == null || foreground !in heavyPackages) {
+                // 不在大流量应用中：本轮不判定，等下一个 2 分钟窗口。
+                SmartScheduler.prefs(app).edit().putInt(SmartScheduler.KEY_LOW_STREAK, 0).apply()
+                return
+            }
+        }
+
+        val threshold = SmartScheduler.lowBytesPerSec(app)
+        val seconds = SmartScheduler.burstSeconds(app)
+        var last = SmartScheduler.totalBytes()
+        if (last < 0L) return
+        var accumulated = 0L
+        var peakReached = false
+        for (i in 0 until seconds) {
+            SystemClock.sleep(1_000L)
+            val current = SmartScheduler.totalBytes()
+            if (current < 0L || current < last) return
+            val delta = current - last
+            last = current
+            accumulated += delta
+            if (delta >= threshold) {
+                peakReached = true
+                break
+            }
+            // 环境变化（切网/关开关）立即中止。
+            if (!SmartScheduler.isEnabled(app) || !SmartScheduler.isTargetNetwork(app)) return
+        }
+
+        if (peakReached) {
+            SmartScheduler.prefs(app).edit().putInt(SmartScheduler.KEY_LOW_STREAK, 0).apply()
+            notifyDetect(app, "网速已恢复", "逐秒检测发现高速窗口，本轮不重置")
+            return
+        }
+        if (accumulated < SmartScheduler.BURST_MIN_BYTES) {
+            // 没有真实大流量请求，无法判定。
+            SmartScheduler.prefs(app).edit().putInt(SmartScheduler.KEY_LOW_STREAK, 0).apply()
+            return
+        }
+
+        val now = System.currentTimeMillis()
+        val prefs = SmartScheduler.prefs(app)
+        if (prefs.getLong(SmartScheduler.KEY_SUSPECT_SINCE, 0L) == 0L) {
+            prefs.edit().putLong(SmartScheduler.KEY_SUSPECT_SINCE, now).apply()
+            notifyDetect(app, "检测到云控限速", "连续 ${seconds} 秒无高速窗口，正在等待你空闲时重置")
+        }
+        SmartScheduler.scheduleCheck(app)
     }
 
     /**
@@ -146,24 +233,24 @@ class SmartReceiver : BroadcastReceiver() {
         }
         if (avg >= SmartScheduler.RECOVER_BYTES_PER_SEC) {
             SmartScheduler.markVerified(app)
-            Notifier.notifyLow(app, "重置已生效", "网速已恢复，智能辅助继续监测")
+            notifyDetect(app, "重置已生效", "网速已恢复，智能辅助继续监测")
             return
         }
-        if (avg < SmartScheduler.LOW_BYTES_PER_SEC) {
+        if (avg < SmartScheduler.lowBytesPerSec(app)) {
             val minutes = SmartScheduler.markUnrecovered(app)
             AppLog.append(app, LogEntry(LogEntry.now(), "重置核验", "未恢复"))
-            Notifier.notifyLow(app, "重置后网速未恢复", "已暂停自动重置，下次最早在 $minutes 分钟后重试")
+            notifyDetect(app, "重置后网速未恢复", "已暂停自动重置，下次最早在 $minutes 分钟后重试")
             return
         }
         // 介于限速与恢复之间：无法定性，归零退避继续常规监测。
         SmartScheduler.markVerified(app)
     }
 
-    /** 30 秒短窗复核：确认峰值也没有超过 500 KB/s。 */
+    /** 30 秒短窗复核（兼容旧闹钟，当前主流程已由逐秒采样承担）。 */
     private fun verify(app: Context) {
         if (!SmartScheduler.isEnabled(app) || !SmartScheduler.isTargetNetwork(app)) return
         val power = app.getSystemService(Context.POWER_SERVICE) as? PowerManager
-        if (power?.isInteractive == false) return
+        if (SmartScheduler.skipScreenOff(app) && power?.isInteractive == false) return
         val total = SmartScheduler.totalBytes()
         if (total < 0) return
         val prefs = SmartScheduler.prefs(app)
@@ -174,11 +261,10 @@ class SmartReceiver : BroadcastReceiver() {
 
         val bytes = total - lastTotal
         val avg = bytes / (gap / 1000.0)
-        if (bytes >= 1024L * 1024L && avg < SmartScheduler.LOW_BYTES_PER_SEC) {
+        if (bytes >= 1024L * 1024L && avg < SmartScheduler.lowBytesPerSec(app)) {
             if (SmartScheduler.suspectSince(app) == 0L) {
-                val now = System.currentTimeMillis()
-                prefs.edit().putLong(SmartScheduler.KEY_SUSPECT_SINCE, now).apply()
-                Notifier.notifyLow(app, "检测到云控限速", "正在等待你空闲时自动重置")
+                prefs.edit().putLong(SmartScheduler.KEY_SUSPECT_SINCE, System.currentTimeMillis()).apply()
+                notifyDetect(app, "检测到云控限速", "正在等待你空闲时自动重置")
             }
             SmartScheduler.scheduleCheck(app)
         } else {
@@ -199,7 +285,7 @@ class SmartReceiver : BroadcastReceiver() {
         val waited = System.currentTimeMillis() - SmartScheduler.suspectSince(app)
         if (waited > SmartScheduler.MAX_WAIT_MS) {
             clearSuspect(app)
-            Notifier.notifyLow(app, "智能重置已跳过", "等待空闲超时，本轮不重置")
+            notifyDetect(app, "智能重置已跳过", "等待空闲超时，本轮不重置")
             return
         }
 
@@ -223,7 +309,7 @@ class SmartReceiver : BroadcastReceiver() {
 
         // 熄屏也要满足低流量：避免后台有下载/上传时被拦腰重置。
         if (idleByTraffic) {
-            if (screenOn) {
+            if (screenOn && SmartScheduler.confirmUndo(app)) {
                 // 屏幕亮着且已空闲：给 10 秒反悔窗口。
                 prefs.edit().putBoolean(SmartScheduler.KEY_PENDING_RESET, true).apply()
                 Notifier.smartPending(app)
@@ -236,7 +322,7 @@ class SmartReceiver : BroadcastReceiver() {
 
     private fun cancel(app: Context) {
         clearSuspect(app)
-        Notifier.notifyLow(app, "已取消智能重置", "本轮不会执行重置")
+        notifyDetect(app, "已取消智能重置", "本轮不会执行重置")
     }
 
     private fun clearSuspect(app: Context) {
@@ -249,8 +335,8 @@ class SmartReceiver : BroadcastReceiver() {
 
     /** 执行真实恢复出厂，并刷新保护期、冷却与每日计数。 */
     private fun doReset(app: Context) {
-        // 执行前最后一道闸门：目标设备校验（判定到执行期间可能已切换 WiFi）。
-        if (!SmartScheduler.isTargetNetwork(app)) {
+        // 执行前最后一道闸门：实时校验目标设备（判定到执行期间可能已切换 WiFi）。
+        if (!SmartScheduler.isTargetNetworkFresh(app)) {
             clearSuspect(app)
             return
         }
@@ -258,7 +344,7 @@ class SmartReceiver : BroadcastReceiver() {
             MifiClient.factoryReset()
             AppLog.append(app, LogEntry(LogEntry.now(), "智能重置", "成功"))
             SmartScheduler.noteReset(app)
-            Notifier.notify(app, "智能重置已执行", "云控限速已触发恢复出厂，30 分钟内将核验网速是否恢复")
+            Notifier.notify(app, "智能重置已执行", "云控限速已触发恢复出厂，保护期内将核验网速是否恢复")
         } catch (e: Exception) {
             AppLog.append(app, LogEntry(LogEntry.now(), "智能重置", "失败"))
             SmartScheduler.prefs(app).edit()
