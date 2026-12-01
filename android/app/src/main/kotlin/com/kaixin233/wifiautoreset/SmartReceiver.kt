@@ -161,7 +161,8 @@ class SmartReceiver : BroadcastReceiver() {
         }
 
         val heavyPackages = SmartScheduler.heavyPackages(app)
-        if (SmartScheduler.heavyOnly(app)) {
+        // 未勾选任何大流量应用时退化为「仅亮屏」判定，避免开关默认开启却永不触发。
+        if (SmartScheduler.heavyOnly(app) && heavyPackages.isNotEmpty()) {
             if (!ForegroundApps.isGranted(app)) {
                 val prefs = SmartScheduler.prefs(app)
                 if (!prefs.getBoolean(SmartScheduler.KEY_USAGE_HINT_SHOWN, false)) {
