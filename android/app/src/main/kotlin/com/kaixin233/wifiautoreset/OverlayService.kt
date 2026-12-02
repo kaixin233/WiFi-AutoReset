@@ -23,10 +23,11 @@ import kotlin.math.abs
 /**
  * 实时网速悬浮窗：前台服务承载一个透明小窗，显示下载 / 上传速率。
  *
- * 两种样式（v2.14.0 起）：
+ * 两种样式：
  * - 两行经典：上下行各占一行，可拖动到任意位置。
- * - 单行贴顶：上下行紧凑同排、固定 88×20dp；水平居中贴在物理屏幕顶端
- *   （竖屏与横屏都居中，横屏沿用竖屏时的窗口尺寸）；位置固定不可拖动，双击关闭。
+ * - 单行贴顶：上下行同排、水平居中贴在物理屏幕顶端；中间间隔按前摄挖孔宽度撑开，
+ *   使「↓」「↑」分列摄像头两侧，既居中又不被挡（v2.18.1）；窗口尺寸随字号实测，
+ *   横屏沿用竖屏尺寸；位置固定不可拖动，双击关闭。
  *
  * 定位要点（v2.11.0 起）：
  * 1. HyperOS/MIUI 会对悬浮窗做状态栏避让，FLAG_LAYOUT_IN_SCREEN 下 lp.y = 0
@@ -166,8 +167,24 @@ class OverlayService : Service() {
             // 窗口宽度会偏窄，运行时 ↓12.3M/↑1.2M 超出固定宽度，上行被裁掉只剩下行。
             downView.text = "↓ ${Utils.COMPACT_WIDTH_PROBE}"
             upView.text = "↑ ${Utils.COMPACT_WIDTH_PROBE}"
+
+            // 把上下行间隔撑开到挖孔宽度：窗口保持整体居中，文字分列摄像头两侧。
+            val density = resources.displayMetrics.density
+            val baseGapPx = (4 * density).toInt()
+            val edgeGapPx = (4 * density).toInt()
+            val tmpSpec = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+            view.measure(tmpSpec, tmpSpec) // 先量出窗口高度，用于判断挖孔是否与窗口相交
+            val windowH = view.measuredHeight.coerceAtLeast(1)
+            val gapPx = OverlayPlacement.compactGapPx(
+                windowH = windowH,
+                cutouts = cutoutRects(wm),
+                gapPx = edgeGapPx,
+                baseGapPx = baseGapPx,
+            )
+            view.find<View>(R.id.overlay_gap).layoutParams.width = gapPx
             val spec = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
             view.measure(spec, spec)
+
             // 测量完恢复初始值，避免闪一下占位文本；startMonitor 会立即写入真实速度。
             downView.text = "↓0"
             upView.text = "↑0"
@@ -248,17 +265,12 @@ class OverlayService : Service() {
         if (!compactStyle) {
             return prefs.getInt(PREF_X, sw - w - edgePx()) to prefs.getInt(PREF_Y, edgePx())
         }
-        // 单行贴顶：y 保持 0 贴物理屏幕顶端；x 默认居中，仅当居中位置被前摄挖孔
-        // 覆盖时才水平挪到最近的非重叠侧。只改 x、不下移 y，满足「贴近顶部」。
-        // 手动偏移作为 ROM 不上报 cutout 时的兜底，叠加后统一钳制在屏幕内。
-        val cutouts = cutoutRects(wm)
-        val gapPx = (4 * resources.displayMetrics.density).toInt()
-        val x = OverlayPlacement.compactTopX(
+        // 单行贴顶：窗口整体保持水平居中（v2.18.1 修正：此前把整窗右移避让挖孔导致明显不居中），
+        // 挖孔改由中间间隔撑开、文字分列两侧解决，因此这里只算居中 + 手动微调。
+        // y 保持 0 贴物理屏幕顶端，只改 x、不下移 y。
+        val x = OverlayPlacement.compactCenterX(
             screenW = sw,
             windowW = w,
-            windowH = h,
-            cutouts = cutouts,
-            gapPx = gapPx,
             manualOffsetDp = topOffsetDp(this),
             density = resources.displayMetrics.density,
         )

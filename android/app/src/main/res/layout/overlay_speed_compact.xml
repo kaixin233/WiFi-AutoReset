@@ -28,7 +28,9 @@
         android:textSize="9sp"
         android:textStyle="bold" />
 
+    <!-- 上下行之间的间隔：默认 4dp，运行时按挖孔宽度撑开，让文字分列摄像头两侧 -->
     <View
+        android:id="@+id/overlay_gap"
         android:layout_width="4dp"
         android:layout_height="1dp" />
 

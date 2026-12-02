@@ -5,13 +5,45 @@ import kotlin.math.abs
 /**
  * 单行贴顶悬浮窗的水平定位（纯 Kotlin，便于 JVM 单测）。
  *
- * 竖屏前摄挖孔通常在屏幕顶部正中，而贴顶窗口也水平居中，两者必然重叠。
- * 因此这里做「水平避让 + 垂直贴顶」：窗口 y 保持 0，只把 x 挪到离中心最近的
- * 非重叠位置（正中央挖孔时优先右侧，避免历史上「推到左边不居中」的观感）。
+ * v2.18.1 起改为「窗口整体居中 + 文字分列挖孔两侧」：
+ * 前摄挖孔通常在顶部正中，若把整个窗口右移会明显不居中。现在保持窗口水平居中，
+ * 把上下行之间的间隔撑开到挖孔宽度，让「↓」落在挖孔左侧、「↑」落在右侧，
+ * 既居中又不被遮挡。y 仍为 0 贴住物理屏幕顶端。
  */
 object OverlayPlacement {
 
     data class Rect(val left: Int, val top: Int, val right: Int, val bottom: Int)
+
+    /** 居中窗口的左上角 x，叠加手动微调并钳制在屏幕内。 */
+    fun compactCenterX(
+        screenW: Int,
+        windowW: Int,
+        manualOffsetDp: Int = 0,
+        density: Float = 1f,
+    ): Int {
+        val maxX = (screenW - windowW).coerceAtLeast(0)
+        val centered = (screenW - windowW) / 2
+        return (centered + (manualOffsetDp * density).toInt()).coerceIn(0, maxX)
+    }
+
+    /**
+     * 计算上下行之间的间隔宽度（px），使间隔横跨顶部挖孔：
+     * 返回「挖孔宽度 + 两侧各一个 gap」，无重叠挖孔时返回基础间隔。
+     */
+    fun compactGapPx(
+        windowH: Int,
+        cutouts: List<Rect>,
+        gapPx: Int,
+        baseGapPx: Int,
+    ): Int {
+        val overlapping = cutouts.filter { cutout ->
+            cutout.bottom > 0 && cutout.top < windowH.coerceAtLeast(1)
+        }
+        if (overlapping.isEmpty()) return baseGapPx
+        val left = overlapping.minOf { it.left }
+        val right = overlapping.maxOf { it.right }
+        return (right - left) + 2 * gapPx
+    }
 
     /**
      * 计算贴顶窗口的左上角 x（物理屏幕坐标）。
