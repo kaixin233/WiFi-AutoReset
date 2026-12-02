@@ -134,7 +134,7 @@ class DashboardPage(
         }
         refreshLabel()
         button.setOnClickListener {
-            val labels = arrayOf("两行（可拖动）", "单行贴顶（固定，避开挖孔）")
+            val labels = arrayOf("两行（可拖动）", "单行贴顶（固定，居中）")
             AlertDialog.Builder(activity)
                 .setTitle("选择悬浮窗样式")
                 .setSingleChoiceItems(labels, OverlayService.getStyle(activity)) { dialog, which ->

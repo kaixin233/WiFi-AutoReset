@@ -6,7 +6,6 @@ import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.PixelFormat
 import android.graphics.Point
-import android.graphics.Rect
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -26,8 +25,8 @@ import kotlin.math.abs
  *
  * 两种样式（v2.14.0 起）：
  * - 两行经典：上下行各占一行，可拖动到任意位置。
- * - 单行贴顶：上下行同排、固定 132×20dp；竖屏贴物理屏幕顶端并自动避开挖孔摄像头，
- *   横屏沿用竖屏时的窗口尺寸并固定在顶端中间；位置固定不可拖动，双击关闭。
+ * - 单行贴顶：上下行紧凑同排、固定 88×20dp；水平居中贴在物理屏幕顶端
+ *   （竖屏与横屏都居中，横屏沿用竖屏时的窗口尺寸）；位置固定不可拖动，双击关闭。
  *
  * 定位要点（v2.11.0 起）：
  * 1. HyperOS/MIUI 会对悬浮窗做状态栏避让，FLAG_LAYOUT_IN_SCREEN 下 lp.y = 0
@@ -232,40 +231,10 @@ class OverlayService : Service() {
         if (!compactStyle) {
             return prefs.getInt(PREF_X, sw - w - edgePx()) to prefs.getInt(PREF_Y, edgePx())
         }
-        // 单行贴顶：竖屏贴屏幕顶端并避开挖孔；横屏保持顶端中间。
-        var x = (sw - w) / 2
-        val y = 0
-        if (isPortrait()) {
-            val cutout = cutoutRect(wm)
-            if (cutout != null && cutout.bottom < sh / 2 && overlaps(x, y, w, h, cutout)) {
-                val gap = (4 * resources.displayMetrics.density).toInt()
-                val left = cutout.left - w - gap
-                val right = cutout.right + gap
-                x = when {
-                    left >= 0 -> left
-                    right + w <= sw -> right
-                    else -> x
-                }
-            }
-        }
-        return x to y
-    }
-
-    private fun overlaps(x: Int, y: Int, w: Int, h: Int, rect: Rect): Boolean =
-        x < rect.right && x + w > rect.left && y < rect.bottom && y + h > rect.top
-
-    /** 挖孔 / 刘海的物理区域；不同 API 走不同入口，失败时返回 null 由居中兜底。 */
-    @Suppress("DEPRECATION")
-    private fun cutoutRect(wm: WindowManager): Rect? = try {
-        when {
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.R ->
-                wm.currentWindowMetrics.windowInsets.displayCutout?.boundingRects?.firstOrNull()
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.P ->
-                wm.defaultDisplay.cutout?.boundingRects?.firstOrNull()
-            else -> null
-        }
-    } catch (_: Exception) {
-        null
+        // 单行贴顶：竖屏、横屏都水平居中并贴在物理屏幕顶端。
+        // v2.14.1 移除了按挖孔区域左右平移的逻辑：实测在 HyperOS3 上会被推到左侧，
+        // 视觉上明显不居中；改为固定居中后位置稳定、符合用户预期。
+        return (sw - w) / 2 to 0
     }
 
     private fun isPortrait(): Boolean =
@@ -273,19 +242,19 @@ class OverlayService : Service() {
 
     private fun savePinnedSize(w: Int, h: Int) {
         AlarmScheduler.prefs(this).edit()
-            .putInt(PREF_PINNED_W, w)
-            .putInt(PREF_PINNED_H, h)
+            .putInt(PREF_PINNED_W_V2, w)
+            .putInt(PREF_PINNED_H_V2, h)
             .apply()
     }
 
     private fun pinnedWidth(view: View): Int {
-        val saved = AlarmScheduler.prefs(this).getInt(PREF_PINNED_W, 0)
+        val saved = AlarmScheduler.prefs(this).getInt(PREF_PINNED_W_V2, 0)
         if (saved > 0) return saved
-        return if (view.width > 0) view.width else (132 * resources.displayMetrics.density).toInt()
+        return if (view.width > 0) view.width else (88 * resources.displayMetrics.density).toInt()
     }
 
     private fun pinnedHeight(view: View): Int {
-        val saved = AlarmScheduler.prefs(this).getInt(PREF_PINNED_H, 0)
+        val saved = AlarmScheduler.prefs(this).getInt(PREF_PINNED_H_V2, 0)
         if (saved > 0) return saved
         return if (view.height > 0) view.height else (20 * resources.displayMetrics.density).toInt()
     }
@@ -554,8 +523,9 @@ class OverlayService : Service() {
         private const val PREF_X = "overlay_x"
         private const val PREF_Y = "overlay_y"
         // 贴顶样式的竖屏窗口尺寸（px），横屏沿用，避免旋转导致窗口大小变化。
-        private const val PREF_PINNED_W = "overlay_pinned_w"
-        private const val PREF_PINNED_H = "overlay_pinned_h"
+        // v2.14.1 换新键名：避免升级时沿用 v2.14.0 的旧 132dp 宽度。
+        private const val PREF_PINNED_W_V2 = "overlay_pinned_w_v2"
+        private const val PREF_PINNED_H_V2 = "overlay_pinned_h_v2"
 
         /** 仅表示本进程内窗口确实已加到 WindowManager；进程被杀或停止后归零。 */
         @Volatile
