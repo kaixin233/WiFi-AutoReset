@@ -32,6 +32,8 @@ class AutomationController(
     private var interval = AlarmScheduler.DEFAULT_INTERVAL_MINUTES
     private var active = false
     private var pendingAutoStart = false
+    /** 程序化回写开关时屏蔽监听，避免误触发即时保存。 */
+    private var syncingSwitches = false
 
     private val presets = mapOf(
         R.id.chip_15 to 15,
@@ -58,7 +60,9 @@ class AutomationController(
         view.find<Switch>(R.id.switch_enabled).apply {
             isChecked = enabled
             setOnCheckedChangeListener { _, checked ->
+                if (syncingSwitches || checked == enabled) return@setOnCheckedChangeListener
                 enabled = checked
+                applyEnabledNow()
                 updateStatus()
                 updateCountdown()
             }
@@ -66,7 +70,9 @@ class AutomationController(
         view.find<Switch>(R.id.switch_smart).apply {
             isChecked = smartAssist
             setOnCheckedChangeListener { _, checked ->
+                if (syncingSwitches || checked == smartAssist) return@setOnCheckedChangeListener
                 smartAssist = checked
+                applySmartNow()
                 updateStatus()
                 updateCountdown()
             }
@@ -124,6 +130,7 @@ class AutomationController(
     }
 
     fun onResume() {
+        syncFromPrefs()
         updateCountdown()
         refreshKeepAlive()
         if (pendingAutoStart) {
@@ -138,6 +145,30 @@ class AutomationController(
     }
 
     fun onDestroy() = onHide()
+
+    /**
+     * 悬浮窗单击切换智能辅助、设置导入等外部改动后，回到界面时把开关与周期同步到最新偏好。
+     * 程序化回写期间屏蔽监听，避免把展示同步误判成用户操作。
+     */
+    private fun syncFromPrefs() {
+        val prefs = AlarmScheduler.prefs(activity)
+        val storedEnabled = AlarmScheduler.isEnabled(activity)
+        val storedSmart = SmartScheduler.isEnabled(activity)
+        val storedInterval = prefs.getInt(
+            AlarmScheduler.KEY_INTERVAL_MINUTES,
+            AlarmScheduler.DEFAULT_INTERVAL_MINUTES,
+        ).coerceIn(AlarmScheduler.MIN_INTERVAL_MINUTES, AlarmScheduler.MAX_INTERVAL_MINUTES)
+        if (storedEnabled == enabled && storedSmart == smartAssist && storedInterval == interval) return
+        enabled = storedEnabled
+        smartAssist = storedSmart
+        interval = storedInterval
+        syncingSwitches = true
+        view.find<Switch>(R.id.switch_enabled).isChecked = enabled
+        view.find<Switch>(R.id.switch_smart).isChecked = smartAssist
+        syncingSwitches = false
+        selectPreset(interval)
+        updateStatus()
+    }
 
     private fun selectPreset(minutes: Int) {
         val isPreset = presets.values.contains(minutes)
@@ -178,57 +209,85 @@ class AutomationController(
             .show()
     }
 
-    /** 一次保存两项独立配置：固定周期为主，智能辅助可选。 */
-    private fun save() {
-        val prefs = AlarmScheduler.prefs(activity)
-        val wasFixed = AlarmScheduler.isEnabled(activity)
-        val wasSmart = SmartScheduler.isEnabled(activity)
-        val oldInterval = prefs.getInt(
-            AlarmScheduler.KEY_INTERVAL_MINUTES,
-            AlarmScheduler.DEFAULT_INTERVAL_MINUTES,
-        )
-
-        prefs.edit()
+    /**
+     * 定时开关即时生效：写偏好、重排闹钟、同步守护服务。
+     * 不再依赖「保存设置」按钮，避免用户开关后直接退出导致配置没落盘。
+     */
+    private fun applyEnabledNow() {
+        AlarmScheduler.prefs(activity).edit()
             .putBoolean(AlarmScheduler.KEY_ENABLED, enabled)
-            .putBoolean(SmartScheduler.KEY_SMART_ENABLED, smartAssist)
-            .putInt(AlarmScheduler.KEY_INTERVAL_MINUTES, interval)
             .apply()
-
-        // 固定周期：基准过期或周期变更时从当前时刻重新起算，然后排程。
         if (enabled) {
             val base = AlarmScheduler.lastResetAt(activity)
             val next = AlarmScheduler.nextRunMillis(activity)
-            if (base <= 0L || next <= System.currentTimeMillis() ||
-                (wasFixed && oldInterval != interval)
-            ) {
-                AlarmScheduler.markReset(activity)
-            }
+            if (base <= 0L || next <= System.currentTimeMillis()) AlarmScheduler.markReset(activity)
             AlarmScheduler.schedule(activity)
         } else {
             AlarmScheduler.cancel(activity)
         }
+        syncKeepAlive()
+        AppLog.append(
+            activity,
+            LogEntry(LogEntry.now(), if (enabled) "开启定时自动恢复" else "关闭定时自动恢复", "成功"),
+        )
+        Toast.makeText(
+            activity,
+            if (enabled) "定时自动恢复已开启" else "定时自动恢复已关闭",
+            Toast.LENGTH_SHORT,
+        ).show()
+    }
 
-        // 智能辅助：独立启停，开启时重新采样，关闭时清空判定状态。
+    /** 智能辅助开关即时生效：写偏好、重排采样、同步守护服务。 */
+    private fun applySmartNow() {
+        AlarmScheduler.prefs(activity).edit()
+            .putBoolean(SmartScheduler.KEY_SMART_ENABLED, smartAssist)
+            .apply()
         if (smartAssist) {
-            if (!wasSmart) SmartScheduler.resetState(activity)
+            SmartScheduler.resetState(activity)
             SmartScheduler.scheduleSample(activity, 5_000L)
         } else {
             SmartScheduler.cancelAll(activity)
             SmartScheduler.resetState(activity)
         }
+        syncKeepAlive()
+        AppLog.append(
+            activity,
+            LogEntry(LogEntry.now(), if (smartAssist) "开启智能辅助" else "关闭智能辅助", "成功"),
+        )
+        Toast.makeText(
+            activity,
+            if (smartAssist) "智能辅助已开启" else "智能辅助已暂停",
+            Toast.LENGTH_SHORT,
+        ).show()
+    }
 
-        // 守护服务：任一启用即保活，全部关闭才停止。
-        if (enabled || smartAssist) {
-            KeepAliveService.start(activity)
-        } else {
-            KeepAliveService.stop(activity)
+    /** 守护服务：任一任务启用即保活，全部关闭才停止。 */
+    private fun syncKeepAlive() {
+        if (enabled || smartAssist) KeepAliveService.start(activity) else KeepAliveService.stop(activity)
+    }
+
+    /** 保存按钮现在只负责执行周期；开关已在切换时即时落盘。 */
+    private fun save() {
+        val prefs = AlarmScheduler.prefs(activity)
+        val wasFixed = AlarmScheduler.isEnabled(activity)
+        val oldInterval = prefs.getInt(
+            AlarmScheduler.KEY_INTERVAL_MINUTES,
+            AlarmScheduler.DEFAULT_INTERVAL_MINUTES,
+        )
+
+        prefs.edit().putInt(AlarmScheduler.KEY_INTERVAL_MINUTES, interval).apply()
+
+        // 基准过期或周期变更时从当前时刻重新起算，然后排程。
+        if (wasFixed) {
+            val base = AlarmScheduler.lastResetAt(activity)
+            val next = AlarmScheduler.nextRunMillis(activity)
+            if (base <= 0L || next <= System.currentTimeMillis() || oldInterval != interval) {
+                AlarmScheduler.markReset(activity)
+            }
+            AlarmScheduler.schedule(activity)
         }
-
-        val parts = mutableListOf<String>()
-        parts += if (enabled) "周期 ${Utils.intervalLabel(interval)}" else "周期关闭"
-        parts += if (smartAssist) "智能辅助开" else "智能辅助关"
-        AppLog.append(activity, LogEntry(LogEntry.now(), "自动任务已保存", parts.joinToString("，")))
-        Toast.makeText(activity, parts.joinToString(" · "), Toast.LENGTH_SHORT).show()
+        AppLog.append(activity, LogEntry(LogEntry.now(), "保存执行周期", "成功"))
+        Toast.makeText(activity, "执行周期：${Utils.intervalLabel(interval)}", Toast.LENGTH_SHORT).show()
 
         updateStatus()
         updateCountdown()

@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 悬浮窗背景完全透明，仅靠文字阴影保证在浅色画面上仍可读。 -->
+<!-- 极淡半透明黑底 + 圆角：保留无感效果，同时保证浅色画面上的文字对比度。 -->
 <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
-    <solid android:color="#00000000" />
+    <solid android:color="#1A000000" />
+    <corners android:radius="6dp" />
 </shape>

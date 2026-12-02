@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 仪表盘间距：横屏由 values-land/dimens.xml 覆盖为紧凑值。 -->
+<resources>
+    <dimen name="dashboard_side_padding">12dp</dimen>
+    <dimen name="dashboard_top_padding">12dp</dimen>
+    <dimen name="dashboard_bottom_padding">28dp</dimen>
+    <dimen name="card_margin_bottom">12dp</dimen>
+    <dimen name="card_padding">16dp</dimen>
+    <dimen name="card_inner_top">14dp</dimen>
+    <dimen name="speed_padding_v">12dp</dimen>
+    <dimen name="gap_small">6dp</dimen>
+    <dimen name="gap_medium">10dp</dimen>
+    <dimen name="gap_large">12dp</dimen>
+    <dimen name="button_margin_top">8dp</dimen>
+    <dimen name="divider_margin_top">16dp</dimen>
+    <dimen name="divider_margin_bottom">12dp</dimen>
+    <dimen name="countdown_text_size">30sp</dimen>
+</resources>

@@ -6,8 +6,11 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
+import android.view.Gravity
 import android.view.View
 import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
@@ -195,28 +198,89 @@ class DashboardPage(
             return
         }
         Toast.makeText(activity, "正在读取…", Toast.LENGTH_SHORT).show()
-        Utils.async<String>(
+        Utils.async<Pair<List<DeviceStatusParser.Item>, List<DeviceStatusParser.Item>>>(
             {
                 val status = try {
-                    MifiClient.statusInfo().take(2000)
+                    DeviceStatusParser.parse(MifiClient.statusInfo())
                 } catch (e: Exception) {
-                    "状态读取失败：${e.message}"
+                    listOf(DeviceStatusParser.Item("实时状态", "读取失败：${e.message}", true))
                 }
                 val info = try {
-                    MifiClient.deviceInfo().take(1200)
+                    DeviceStatusParser.parse(MifiClient.deviceInfo())
                 } catch (e: Exception) {
-                    "信息读取失败：${e.message}"
+                    listOf(DeviceStatusParser.Item("设备信息", "读取失败：${e.message}", true))
                 }
-                "实时状态：\n$status\n\n设备信息：\n$info"
+                status to info
             },
-            { text, _ ->
-                AlertDialog.Builder(activity)
-                    .setTitle("设备状态（MiFi-281F）")
-                    .setMessage(text ?: "读取失败")
-                    .setPositiveButton("关闭", null)
-                    .show()
+            { result, error ->
+                if (error != null || result == null) {
+                    Toast.makeText(
+                        activity,
+                        "读取失败：${error?.message ?: "无数据"}",
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                } else {
+                    showStatusDialog(result.first, result.second)
+                }
             },
         )
+    }
+
+    /** 两段式 key-value 排版：字段中文名在左、值在右，失败项标红。 */
+    private fun showStatusDialog(
+        status: List<DeviceStatusParser.Item>,
+        info: List<DeviceStatusParser.Item>,
+    ) {
+        val container = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, 4, 0, 4)
+        }
+
+        fun addSection(title: String, items: List<DeviceStatusParser.Item>) {
+            container.addView(TextView(activity).apply {
+                text = title
+                textSize = 14f
+                setTextColor(activity.resources.getColor(R.color.primary, activity.theme))
+                setPadding(0, 10, 0, 4)
+            })
+            items.forEach { item ->
+                val row = LinearLayout(activity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(0, 5, 0, 5)
+                }
+                row.addView(TextView(activity).apply {
+                    text = item.label
+                    textSize = 13f
+                    setTextColor(activity.resources.getColor(R.color.text_muted, activity.theme))
+                    layoutParams = LinearLayout.LayoutParams(
+                        0,
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        1f,
+                    )
+                })
+                row.addView(TextView(activity).apply {
+                    text = item.value
+                    textSize = 13f
+                    val color = if (item.failed) R.color.danger else R.color.text_primary
+                    setTextColor(activity.resources.getColor(color, activity.theme))
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                    )
+                })
+                container.addView(row)
+            }
+        }
+
+        addSection("实时状态", status)
+        addSection("设备信息", info)
+        val scroll = ScrollView(activity).apply { addView(container) }
+        AlertDialog.Builder(activity)
+            .setTitle("设备状态（MiFi-281F）")
+            .setView(scroll)
+            .setPositiveButton("关闭", null)
+            .show()
     }
 
     /** 用系统浏览器打开随身 WiFi 管理页，不再在 App 内嵌 WebView。 */

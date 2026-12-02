@@ -280,6 +280,20 @@ class OverlayService : Service() {
                 // 单击：快捷切换智能辅助启停，双击则不会走到这里。
                 val nowEnabled = !SmartScheduler.isEnabled(this@OverlayService)
                 SmartScheduler.setEnabled(this@OverlayService, nowEnabled)
+                // 悬浮窗是常驻前台入口，这里也必须像仪表盘开关一样完整重排采样与保活，
+                // 否则单击开启后没有采样闹钟，要等下次进入 App 才生效。
+                if (nowEnabled) {
+                    SmartScheduler.resetState(this@OverlayService)
+                    SmartScheduler.scheduleSample(this@OverlayService, 5_000L)
+                } else {
+                    SmartScheduler.cancelAll(this@OverlayService)
+                    SmartScheduler.resetState(this@OverlayService)
+                }
+                if (nowEnabled || AlarmScheduler.isEnabled(this@OverlayService)) {
+                    KeepAliveService.start(this@OverlayService)
+                } else {
+                    KeepAliveService.stop(this@OverlayService)
+                }
                 Notifier.notifyLow(
                     this@OverlayService,
                     if (nowEnabled) "智能辅助已开启" else "智能辅助已暂停",

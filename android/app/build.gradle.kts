@@ -12,8 +12,8 @@ android {
         // 仅兼容 Android 16（API 36）：目标设备为小米 HyperOS3，直接以最新平台为准。
         minSdk = 36
         targetSdk = 36
-        versionCode = 30
-        versionName = "2.15.0"
+        versionCode = 31
+        versionName = "2.16.0"
         // 只保留中文资源，进一步减小 resources.arsc。
         resourceConfigurations += listOf("zh-rCN")
     }
