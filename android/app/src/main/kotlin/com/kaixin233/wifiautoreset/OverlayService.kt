@@ -155,6 +155,14 @@ class OverlayService : Service() {
             if (compact) R.layout.overlay_speed_compact else R.layout.overlay_speed,
             null,
         )
+        if (compact) {
+            // 先套用当前字号再测量，尺寸才会跟着字号走；挂上后由 settleWindow 再校准一次。
+            val sp = fontSp(this).toFloat()
+            view.find<TextView>(R.id.overlay_down).textSize = sp
+            view.find<TextView>(R.id.overlay_up).textSize = sp
+            val spec = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+            view.measure(spec, spec)
+        }
         val lp = WindowManager.LayoutParams(
             if (compact) pinnedWidth(view) else WindowManager.LayoutParams.WRAP_CONTENT,
             if (compact) pinnedHeight(view) else WindowManager.LayoutParams.WRAP_CONTENT,
@@ -231,10 +239,34 @@ class OverlayService : Service() {
         if (!compactStyle) {
             return prefs.getInt(PREF_X, sw - w - edgePx()) to prefs.getInt(PREF_Y, edgePx())
         }
-        // 单行贴顶：竖屏、横屏都水平居中并贴在物理屏幕顶端。
-        // v2.14.1 移除了按挖孔区域左右平移的逻辑：实测在 HyperOS3 上会被推到左侧，
-        // 视觉上明显不居中；改为固定居中后位置稳定、符合用户预期。
-        return (sw - w) / 2 to 0
+        // 单行贴顶：y 保持 0 贴物理屏幕顶端；x 默认居中，仅当居中位置被前摄挖孔
+        // 覆盖时才水平挪到最近的非重叠侧。只改 x、不下移 y，满足「贴近顶部」。
+        // 手动偏移作为 ROM 不上报 cutout 时的兜底，叠加后统一钳制在屏幕内。
+        val cutouts = cutoutRects(wm)
+        val gapPx = (4 * resources.displayMetrics.density).toInt()
+        val x = OverlayPlacement.compactTopX(
+            screenW = sw,
+            windowW = w,
+            windowH = h,
+            cutouts = cutouts,
+            gapPx = gapPx,
+            manualOffsetDp = topOffsetDp(this),
+            density = resources.displayMetrics.density,
+        )
+        return x to 0
+    }
+
+    /** 系统报告的顶部挖孔矩形；无挖孔或未报告时返回空列表，保持居中。 */
+    private fun cutoutRects(wm: WindowManager): List<OverlayPlacement.Rect> {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return emptyList()
+        return try {
+            val cutout = wm.currentWindowMetrics.windowInsets.displayCutout ?: return emptyList()
+            cutout.boundingRects.map { r ->
+                OverlayPlacement.Rect(r.left, r.top, r.right, r.bottom)
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
     }
 
     private fun isPortrait(): Boolean =
@@ -247,16 +279,24 @@ class OverlayService : Service() {
             .apply()
     }
 
+    /**
+     * 贴顶窗口宽度：横屏沿用竖屏保存尺寸；竖屏始终按当前字号实测，
+     * 这样字号改大后窗口会跟着变宽，文字不会被裁切，也不会按旧尺寸跳动。
+     */
     private fun pinnedWidth(view: View): Int {
-        val saved = AlarmScheduler.prefs(this).getInt(PREF_PINNED_W_V2, 0)
-        if (saved > 0) return saved
-        return if (view.width > 0) view.width else (88 * resources.displayMetrics.density).toInt()
+        if (!isPortrait()) {
+            val saved = AlarmScheduler.prefs(this).getInt(PREF_PINNED_W_V2, 0)
+            if (saved > 0) return saved
+        }
+        return if (view.measuredWidth > 0) view.measuredWidth else (88 * resources.displayMetrics.density).toInt()
     }
 
     private fun pinnedHeight(view: View): Int {
-        val saved = AlarmScheduler.prefs(this).getInt(PREF_PINNED_H_V2, 0)
-        if (saved > 0) return saved
-        return if (view.height > 0) view.height else (20 * resources.displayMetrics.density).toInt()
+        if (!isPortrait()) {
+            val saved = AlarmScheduler.prefs(this).getInt(PREF_PINNED_H_V2, 0)
+            if (saved > 0) return saved
+        }
+        return if (view.measuredHeight > 0) view.measuredHeight else (20 * resources.displayMetrics.density).toInt()
     }
 
     /**
@@ -577,9 +617,13 @@ class OverlayService : Service() {
         // v2.14.1 换新键名：避免升级时沿用 v2.14.0 的旧 132dp 宽度。
         private const val PREF_PINNED_W_V2 = "overlay_pinned_w_v2"
         private const val PREF_PINNED_H_V2 = "overlay_pinned_h_v2"
-        /** 悬浮窗字号（sp），可在仪表盘调节。 */
+        /** 悬浮窗字号（sp），可在仪表盘自由输入。 */
         private const val PREF_FONT_SP = "overlay_font_sp"
+        /** 贴顶样式相对自动避让位置的水平微调（dp），用于 ROM 不上报挖孔时手动避让。 */
+        private const val PREF_TOP_OFFSET_DP = "overlay_top_offset_dp"
         const val DEFAULT_FONT_SP = 9
+        const val MIN_FONT_SP = 6
+        const val MAX_FONT_SP = 24
         /** 指数平滑系数：新样本权重 0.3，约等于 3~5 秒的平滑窗口。 */
         const val SMOOTH_ALPHA = 0.3f
 
@@ -594,11 +638,25 @@ class OverlayService : Service() {
             AlarmScheduler.prefs(context).getInt(PREF_STYLE, STYLE_TWO_ROWS)
 
         fun fontSp(context: Context): Int =
-            AlarmScheduler.prefs(context).getInt(PREF_FONT_SP, DEFAULT_FONT_SP).coerceIn(7, 16)
+            AlarmScheduler.prefs(context).getInt(PREF_FONT_SP, DEFAULT_FONT_SP)
+                .coerceIn(MIN_FONT_SP, MAX_FONT_SP)
 
+        /** 改字号后清掉竖屏尺寸缓存，下次重建会按新字号实测窗口大小。 */
         fun setFontSp(context: Context, sp: Int) {
+            val fixed = sp.coerceIn(MIN_FONT_SP, MAX_FONT_SP)
             AlarmScheduler.prefs(context).edit()
-                .putInt(PREF_FONT_SP, sp.coerceIn(7, 16)).apply()
+                .putInt(PREF_FONT_SP, fixed)
+                .remove(PREF_PINNED_W_V2)
+                .remove(PREF_PINNED_H_V2)
+                .apply()
+        }
+
+        fun topOffsetDp(context: Context): Int =
+            AlarmScheduler.prefs(context).getInt(PREF_TOP_OFFSET_DP, 0).coerceIn(-240, 240)
+
+        fun setTopOffsetDp(context: Context, dp: Int) {
+            AlarmScheduler.prefs(context).edit()
+                .putInt(PREF_TOP_OFFSET_DP, dp.coerceIn(-240, 240)).apply()
         }
 
         /** 切换样式；下次创建窗口或触发重布局时立即生效。 */

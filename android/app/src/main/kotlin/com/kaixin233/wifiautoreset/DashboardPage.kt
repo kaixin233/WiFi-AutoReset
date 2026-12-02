@@ -6,9 +6,11 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
+import android.text.InputType
 import android.view.Gravity
 import android.view.View
 import android.widget.Button
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Switch
@@ -156,21 +158,69 @@ class DashboardPage(
 
         val fontButton = view.find<Button>(R.id.btn_overlay_font)
         fun refreshFontLabel() {
-            fontButton.text = "悬浮窗字号：${OverlayService.fontSp(activity)}sp"
+            fontButton.text = "悬浮窗字号：${OverlayService.fontSp(activity)}sp（自由设置）"
         }
         refreshFontLabel()
         fontButton.setOnClickListener {
-            val options = intArrayOf(8, 9, 10, 11, 12)
-            val labels = options.map { "$it sp" }.toTypedArray()
+            val input = EditText(activity).apply {
+                inputType = InputType.TYPE_CLASS_NUMBER
+                setText(OverlayService.fontSp(activity).toString())
+                setSelection(text.length)
+            }
             AlertDialog.Builder(activity)
                 .setTitle("悬浮窗字号")
-                .setSingleChoiceItems(labels, options.indexOf(OverlayService.fontSp(activity)).coerceAtLeast(0)) { dialog, which ->
-                    OverlayService.setFontSp(activity, options[which])
-                    refreshFontLabel()
-                    OverlayService.requestRelayout(activity)
-                    dialog.dismiss()
-                }
+                .setMessage(
+                    "可输入 ${OverlayService.MIN_FONT_SP} ~ ${OverlayService.MAX_FONT_SP} 之间的任意数值，" +
+                        "窗口尺寸会随字号自动调整。",
+                )
+                .setView(input)
                 .setNegativeButton("取消", null)
+                .setPositiveButton("确定") { _, _ ->
+                    val sp = input.text.toString().trim().toIntOrNull()
+                    if (sp == null || sp !in OverlayService.MIN_FONT_SP..OverlayService.MAX_FONT_SP) {
+                        Toast.makeText(
+                            activity,
+                            "请输入 ${OverlayService.MIN_FONT_SP} ~ ${OverlayService.MAX_FONT_SP} 之间的数字",
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    } else {
+                        OverlayService.setFontSp(activity, sp)
+                        refreshFontLabel()
+                        OverlayService.requestRelayout(activity)
+                    }
+                }
+                .show()
+        }
+
+        val offsetButton = view.find<Button>(R.id.btn_overlay_offset)
+        fun refreshOffsetLabel() {
+            offsetButton.text = "贴顶水平微调：${OverlayService.topOffsetDp(activity)}dp"
+        }
+        refreshOffsetLabel()
+        offsetButton.setOnClickListener {
+            val input = EditText(activity).apply {
+                inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_SIGNED
+                setText(OverlayService.topOffsetDp(activity).toString())
+                setSelection(text.length)
+            }
+            AlertDialog.Builder(activity)
+                .setTitle("贴顶水平微调")
+                .setMessage(
+                    "仅单行贴顶生效：正数向右、负数向左，范围 -240 ~ 240dp。\n" +
+                        "系统会自动避让前摄挖孔；若你的机型仍被遮挡，可在这里手动挪开。",
+                )
+                .setView(input)
+                .setNegativeButton("取消", null)
+                .setPositiveButton("确定") { _, _ ->
+                    val dp = input.text.toString().trim().toIntOrNull()
+                    if (dp == null || dp !in -240..240) {
+                        Toast.makeText(activity, "请输入 -240 ~ 240 之间的数字", Toast.LENGTH_SHORT).show()
+                    } else {
+                        OverlayService.setTopOffsetDp(activity, dp)
+                        refreshOffsetLabel()
+                        OverlayService.requestRelayout(activity)
+                    }
+                }
                 .show()
         }
     }

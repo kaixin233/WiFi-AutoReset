@@ -149,7 +149,18 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="@dimen/gap_small"
                 android:background="@drawable/bg_button_ghost"
-                android:text="悬浮窗字号：9sp"
+                android:text="悬浮窗字号：9sp（自由设置）"
+                android:textAllCaps="false"
+                android:textColor="@color/primary"
+                android:textSize="13sp" />
+
+            <Button
+                android:id="@+id/btn_overlay_offset"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/gap_small"
+                android:background="@drawable/bg_button_ghost"
+                android:text="贴顶水平微调：0dp"
                 android:textAllCaps="false"
                 android:textColor="@color/primary"
                 android:textSize="13sp" />

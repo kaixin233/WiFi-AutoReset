@@ -1,13 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 单行贴顶样式：上下行紧凑同排、整体居中，宽高固定不随网速跳动。 -->
+<!-- 单行贴顶样式：上下行紧凑同排、整体居中；宽高由服务按字号实测后固定，
+     避免网速跳动，同时改字号时窗口会跟着变大。文字顶端对齐，尽量贴近屏幕顶部。 -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    android:layout_width="88dp"
-    android:layout_height="20dp"
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
     android:background="@drawable/bg_overlay"
-    android:gravity="center"
+    android:gravity="top|center_horizontal"
     android:orientation="horizontal"
-    android:paddingStart="4dp"
-    android:paddingEnd="4dp">
+    android:paddingStart="3dp"
+    android:paddingTop="0dp"
+    android:paddingEnd="3dp"
+    android:paddingBottom="0dp">
 
     <TextView
         android:id="@+id/overlay_down"
@@ -26,7 +29,7 @@
         android:textStyle="bold" />
 
     <View
-        android:layout_width="5dp"
+        android:layout_width="4dp"
         android:layout_height="1dp" />
 
     <TextView
