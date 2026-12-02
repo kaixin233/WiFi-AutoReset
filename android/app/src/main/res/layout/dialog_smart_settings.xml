@@ -23,6 +23,27 @@
             android:textColor="@color/text_primary"
             android:textSize="14sp" />
 
+        <Switch
+            android:id="@+id/switch_adaptive"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:minWidth="0dp"
+            android:paddingTop="8dp"
+            android:paddingBottom="8dp"
+            android:text="自适应阈值（按实测正常速率）"
+            android:textColor="@color/text_primary"
+            android:textSize="13sp" />
+
+        <TextView
+            android:id="@+id/text_baseline"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:paddingTop="4dp"
+            android:paddingBottom="8dp"
+            android:text="正常速率基线 · 暂无样本"
+            android:textColor="@color/text_muted"
+            android:textSize="12sp" />
+
         <TextView
             android:id="@+id/text_burst"
             android:layout_width="match_parent"

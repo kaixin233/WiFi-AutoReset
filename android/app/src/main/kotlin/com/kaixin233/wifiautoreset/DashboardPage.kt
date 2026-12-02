@@ -48,6 +48,7 @@ class DashboardPage(
             }
         }
         view.find<Button>(R.id.btn_open_web).setOnClickListener { openManagementPage() }
+        view.find<Button>(R.id.btn_device_status).setOnClickListener { showDeviceStatus() }
 
         setupOverlaySwitch()
         setupOverlayStyle()
@@ -149,6 +150,26 @@ class DashboardPage(
                 .setNegativeButton("取消", null)
                 .show()
         }
+
+        val fontButton = view.find<Button>(R.id.btn_overlay_font)
+        fun refreshFontLabel() {
+            fontButton.text = "悬浮窗字号：${OverlayService.fontSp(activity)}sp"
+        }
+        refreshFontLabel()
+        fontButton.setOnClickListener {
+            val options = intArrayOf(8, 9, 10, 11, 12)
+            val labels = options.map { "$it sp" }.toTypedArray()
+            AlertDialog.Builder(activity)
+                .setTitle("悬浮窗字号")
+                .setSingleChoiceItems(labels, options.indexOf(OverlayService.fontSp(activity)).coerceAtLeast(0)) { dialog, which ->
+                    OverlayService.setFontSp(activity, options[which])
+                    refreshFontLabel()
+                    OverlayService.requestRelayout(activity)
+                    dialog.dismiss()
+                }
+                .setNegativeButton("取消", null)
+                .show()
+        }
     }
 
     private fun syncOverlaySwitch() {
@@ -165,6 +186,37 @@ class DashboardPage(
         updatingOverlaySwitch = true
         switch.isChecked = checked
         updatingOverlaySwitch = false
+    }
+
+    /** 按需读取设备只读状态（电量/信号/在线数/运行时长），不做任何轮询。 */
+    private fun showDeviceStatus() {
+        if (!SmartScheduler.isTargetNetworkFresh(activity.applicationContext)) {
+            Toast.makeText(activity, "当前不是 MiFi-281F，无法读取设备状态", Toast.LENGTH_SHORT).show()
+            return
+        }
+        Toast.makeText(activity, "正在读取…", Toast.LENGTH_SHORT).show()
+        Utils.async<String>(
+            {
+                val status = try {
+                    MifiClient.statusInfo().take(2000)
+                } catch (e: Exception) {
+                    "状态读取失败：${e.message}"
+                }
+                val info = try {
+                    MifiClient.deviceInfo().take(1200)
+                } catch (e: Exception) {
+                    "信息读取失败：${e.message}"
+                }
+                "实时状态：\n$status\n\n设备信息：\n$info"
+            },
+            { text, _ ->
+                AlertDialog.Builder(activity)
+                    .setTitle("设备状态（MiFi-281F）")
+                    .setMessage(text ?: "读取失败")
+                    .setPositiveButton("关闭", null)
+                    .show()
+            },
+        )
     }
 
     /** 用系统浏览器打开随身 WiFi 管理页，不再在 App 内嵌 WebView。 */

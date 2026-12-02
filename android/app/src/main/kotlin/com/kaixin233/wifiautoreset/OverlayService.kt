@@ -271,6 +271,29 @@ class OverlayService : Service() {
         var baseY = 0
         var moved = false
         var lastTapAt = 0L
+        // 单击延后执行以区分双击：期间若再次点击则取消，改为关闭悬浮窗。
+        var pendingSingleTap: Runnable? = null
+
+        fun queueSingleTap() {
+            pendingSingleTap?.let { mainHandler.removeCallbacks(it) }
+            val task = Runnable {
+                // 单击：快捷切换智能辅助启停，双击则不会走到这里。
+                val nowEnabled = !SmartScheduler.isEnabled(this@OverlayService)
+                SmartScheduler.setEnabled(this@OverlayService, nowEnabled)
+                Notifier.notifyLow(
+                    this@OverlayService,
+                    if (nowEnabled) "智能辅助已开启" else "智能辅助已暂停",
+                    "单击悬浮窗可再次切换，双击关闭悬浮窗",
+                )
+            }
+            pendingSingleTap = task
+            mainHandler.postDelayed(task, 350L)
+        }
+
+        fun cancelSingleTap() {
+            pendingSingleTap?.let { mainHandler.removeCallbacks(it) }
+            pendingSingleTap = null
+        }
 
         if (compactStyle) {
             view.setOnTouchListener { _, event ->
@@ -279,10 +302,12 @@ class OverlayService : Service() {
                     MotionEvent.ACTION_UP -> {
                         val now = SystemClock.elapsedRealtime()
                         if (now - lastTapAt < 350L) {
+                            cancelSingleTap()
                             setEnabled(this@OverlayService, false)
                             stopSelf()
                         } else {
                             lastTapAt = now
+                            queueSingleTap()
                         }
                         true
                     }
@@ -334,10 +359,12 @@ class OverlayService : Service() {
                     } else {
                         val now = SystemClock.elapsedRealtime()
                         if (now - lastTapAt < 350L) {
+                            cancelSingleTap()
                             setEnabled(this@OverlayService, false)
                             stopSelf()
                         } else {
                             lastTapAt = now
+                            queueSingleTap()
                         }
                     }
                     true
@@ -396,9 +423,19 @@ class OverlayService : Service() {
         val down = view.find<TextView>(R.id.overlay_down)
         val up = view.find<TextView>(R.id.overlay_up)
         val format = if (compactStyle) Utils::formatSpeedCompact else Utils::formatSpeedFixed
+        val sp = fontSp(this).toFloat()
+        down.textSize = sp
+        up.textSize = sp
+        // 指数平滑：避免数字每秒剧烈跳动；首次样本直接显示，避免从 0 缓慢爬升。
+        var smoothRx = -1f
+        var smoothTx = -1f
         monitor = SpeedMonitor { rx, tx ->
-            down.text = "↓ ${format(rx)}"
-            up.text = "↑ ${format(tx)}"
+            smoothRx = if (smoothRx < 0f) rx.toFloat()
+            else SMOOTH_ALPHA * rx + (1f - SMOOTH_ALPHA) * smoothRx
+            smoothTx = if (smoothTx < 0f) tx.toFloat()
+            else SMOOTH_ALPHA * tx + (1f - SMOOTH_ALPHA) * smoothTx
+            down.text = "↓ ${format(smoothRx.toLong())}"
+            up.text = "↑ ${format(smoothTx.toLong())}"
         }.also { it.start() }
     }
 
@@ -526,6 +563,11 @@ class OverlayService : Service() {
         // v2.14.1 换新键名：避免升级时沿用 v2.14.0 的旧 132dp 宽度。
         private const val PREF_PINNED_W_V2 = "overlay_pinned_w_v2"
         private const val PREF_PINNED_H_V2 = "overlay_pinned_h_v2"
+        /** 悬浮窗字号（sp），可在仪表盘调节。 */
+        private const val PREF_FONT_SP = "overlay_font_sp"
+        const val DEFAULT_FONT_SP = 9
+        /** 指数平滑系数：新样本权重 0.3，约等于 3~5 秒的平滑窗口。 */
+        const val SMOOTH_ALPHA = 0.3f
 
         /** 仅表示本进程内窗口确实已加到 WindowManager；进程被杀或停止后归零。 */
         @Volatile
@@ -536,6 +578,14 @@ class OverlayService : Service() {
 
         fun getStyle(context: Context): Int =
             AlarmScheduler.prefs(context).getInt(PREF_STYLE, STYLE_TWO_ROWS)
+
+        fun fontSp(context: Context): Int =
+            AlarmScheduler.prefs(context).getInt(PREF_FONT_SP, DEFAULT_FONT_SP).coerceIn(7, 16)
+
+        fun setFontSp(context: Context, sp: Int) {
+            AlarmScheduler.prefs(context).edit()
+                .putInt(PREF_FONT_SP, sp.coerceIn(7, 16)).apply()
+        }
 
         /** 切换样式；下次创建窗口或触发重布局时立即生效。 */
         fun setStyle(context: Context, style: Int) {

@@ -12,6 +12,7 @@ import android.os.SystemClock
  * 2 分钟窗口采样 → 连续 2 次低速 → 亮屏 + 大流量应用前台逐秒采样 →
  * 持续低流量确认疑似 → 30 秒空闲检查 → 执行重置，
  * 每一步都由系统闹钟驱动，持有短暂 WakeLock 保证后台执行完成。
+ * 逐秒采样最长 120 秒，期间额外拉起前台守护服务提升进程优先级，避免被系统回收。
  * 只在目标设备 MiFi-281F 上工作；重置后先过保护期再核验成效。
  */
 class SmartReceiver : BroadcastReceiver() {
@@ -195,6 +196,10 @@ class SmartReceiver : BroadcastReceiver() {
             SmartScheduler.clearBurstProgress(app)
             return
         }
+        // 逐秒采样期间把进程提升为前台优先级：WakeLock 只防休眠，不提升 OOM 优先级，
+        // 长采样（最长 120 秒）时后台进程可能被系统回收，状态机会卡在「疑似限速」。
+        // 复用已存在的前台守护服务，采样结束不主动停止（它与固定周期共用，应常驻）。
+        KeepAliveService.start(app)
         SmartScheduler.setBurstProgress(app, 0, seconds, 0)
         var previous = last
         var accumulated = 0L
@@ -219,14 +224,15 @@ class SmartReceiver : BroadcastReceiver() {
         }
 
         SmartScheduler.clearBurstProgress(app)
-        if (peakSeconds > allowedPeaks) {
+        val throttled = Logic.isBurstThrottled(
+            peakSeconds, seconds, tolerance, accumulated, SmartScheduler.BURST_MIN_BYTES,
+        )
+        if (!throttled) {
             SmartScheduler.prefs(app).edit().putInt(SmartScheduler.KEY_LOW_STREAK, 0).apply()
-            notifyDetect(app, "网速已恢复", "逐秒检测有 $peakSeconds 秒达标（容忍 $tolerance%），本轮不重置")
-            return
-        }
-        if (accumulated < SmartScheduler.BURST_MIN_BYTES) {
-            // 没有真实大流量请求，无法判定。
-            SmartScheduler.prefs(app).edit().putInt(SmartScheduler.KEY_LOW_STREAK, 0).apply()
+            if (peakSeconds > allowedPeaks) {
+                notifyDetect(app, "网速已恢复", "逐秒检测有 $peakSeconds 秒达标（容忍 $tolerance%），本轮不重置")
+            }
+            // 否则是没有真实大流量请求，无法判定，静默放弃本轮。
             return
         }
 
@@ -234,6 +240,7 @@ class SmartReceiver : BroadcastReceiver() {
         val prefs = SmartScheduler.prefs(app)
         if (prefs.getLong(SmartScheduler.KEY_SUSPECT_SINCE, 0L) == 0L) {
             prefs.edit().putLong(SmartScheduler.KEY_SUSPECT_SINCE, now).apply()
+            SmartScheduler.noteSlowHour(app, now)
             notifyDetect(app, "检测到云控限速", "连续 ${seconds} 秒达标 $peakSeconds 次（容忍 $tolerance%），正在等待你空闲时重置")
         }
         SmartScheduler.scheduleCheck(app)
@@ -252,6 +259,8 @@ class SmartReceiver : BroadcastReceiver() {
         }
         if (avg >= SmartScheduler.RECOVER_BYTES_PER_SEC) {
             SmartScheduler.markVerified(app)
+            // 保护期末实测的正常速率作为自适应阈值基线样本（中位数取值，抗单次异常）。
+            SmartScheduler.noteBaseline(app, avg.toLong())
             notifyDetect(app, "重置已生效", "网速已恢复，智能辅助继续监测")
             return
         }

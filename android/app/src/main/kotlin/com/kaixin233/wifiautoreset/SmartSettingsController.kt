@@ -17,9 +17,28 @@ import android.widget.Toast
 class SmartSettingsController(private val activity: Activity) {
 
     fun show() {
+        val warnings = SmartScheduler.configWarnings(activity)
+        if (warnings.isNotEmpty()) {
+            AlertDialog.Builder(activity)
+                .setTitle("配置提示")
+                .setMessage(warnings.joinToString("\n\n") { "• $it" })
+                .setPositiveButton("知道了，继续设置") { _, _ -> showPanel() }
+                .setNegativeButton("返回", null)
+                .show()
+            return
+        }
+        showPanel()
+    }
+
+    private fun showPanel() {
         val view = activity.layoutInflater.inflate(R.layout.dialog_smart_settings, null)
         refresh(view)
 
+        bindSwitch(view, R.id.switch_adaptive, SmartScheduler.adaptive(activity)) {
+            SmartScheduler.prefs(activity).edit()
+                .putBoolean(SmartScheduler.KEY_ADAPTIVE, it).apply()
+            refresh(view)
+        }
         bindSwitch(view, R.id.switch_heavy_only, SmartScheduler.heavyOnly(activity)) {
             SmartScheduler.prefs(activity).edit()
                 .putBoolean(SmartScheduler.KEY_HEAVY_ONLY, it).apply()
@@ -206,7 +225,13 @@ class SmartSettingsController(private val activity: Activity) {
 
     private fun refresh(view: View) {
         view.find<TextView>(R.id.text_threshold).text =
-            "限速阈值：${SmartScheduler.lowKb(activity)} KB/s（上下行合计）"
+            "限速阈值：${SmartScheduler.thresholdText(activity)}（上下行合计）"
+        val baseline = SmartScheduler.baselineKb(activity)
+        view.find<TextView>(R.id.text_baseline).text = if (baseline > 0L) {
+            "正常速率基线：$baseline KB/s（自适应阈值 = 基线×40%，与设定值取较小）"
+        } else {
+            "正常速率基线 · 暂无样本（保护期核验成功后自动学习）"
+        }
         view.find<TextView>(R.id.text_burst).text =
             "持续低速时长：${SmartScheduler.burstSeconds(activity)} 秒"
         view.find<TextView>(R.id.text_peak).text =

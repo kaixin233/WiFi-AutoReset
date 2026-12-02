@@ -8,7 +8,6 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
-import android.net.TrafficStats
 import android.net.wifi.WifiManager
 import android.os.Build
 import java.text.SimpleDateFormat
@@ -119,6 +118,23 @@ object SmartScheduler {
     const val KEY_DND_START_MIN = "smart_dnd_start_min"
     const val KEY_DND_END_MIN = "smart_dnd_end_min"
 
+    // 自适应阈值：基于保护期后实测正常速率，动态收紧限速判定
+    const val KEY_ADAPTIVE = "smart_adaptive"
+    /** 正常速率基线样本（KB/s，逗号分隔，最近若干次）。 */
+    const val KEY_BASELINE_SAMPLES = "smart_baseline_samples"
+    /** 基线占正常速率的比例：阈值取 min(设定值, 基线×0.4)。 */
+    const val ADAPTIVE_RATIO = 0.4
+    /** 最多保留 6 个基线样本。 */
+    const val MAX_BASELINE_SAMPLES = 6
+
+    // 限速时段学习：记录每次确认限速的小时（0-23），共 24 个计数
+    const val KEY_SLOW_HOURS = "smart_slow_hours"
+    /** 某小时至少出现这么多次限速才纳入高发时段建议。 */
+    const val SLOW_HOUR_MIN_COUNT = 2
+
+    /** 下次采样检测时间（毫秒），供仪表盘显示倒计时。 */
+    const val KEY_NEXT_SAMPLE_AT = "smart_next_sample_at"
+
     fun prefs(context: Context) = AlarmScheduler.prefs(context)
 
     fun isEnabled(context: Context): Boolean =
@@ -131,11 +147,62 @@ object SmartScheduler {
     private fun intPref(context: Context, key: String, default: Int): Int =
         prefs(context).getInt(key, default)
 
-    /** 当前限速阈值（字节/秒）。 */
-    fun lowBytesPerSec(context: Context): Long =
-        prefs(context).getLong(KEY_LOW_KB, DEFAULT_LOW_KB).coerceIn(128L, 8192L) * 1024L
+    /** 当前限速阈值（字节/秒）。开启自适应时取 min(设定值, 正常基线×0.4)。 */
+    fun lowBytesPerSec(context: Context): Long {
+        val configured = prefs(context).getLong(KEY_LOW_KB, DEFAULT_LOW_KB).coerceIn(128L, 8192L) * 1024L
+        if (!adaptive(context)) return configured
+        val baseline = baselineBytesPerSec(context)
+        return Logic.effectiveThresholdKb(
+            configured / 1024L,
+            baseline / 1024L,
+            ADAPTIVE_RATIO,
+        ) * 1024L
+    }
 
     fun lowKb(context: Context): Long = lowBytesPerSec(context) / 1024L
+
+    /** 是否启用自适应阈值，默认关闭（需真实基线样本才生效）。 */
+    fun adaptive(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_ADAPTIVE, false)
+
+    /** 记录一次保护期末实测的正常速率作为基线样本。 */
+    fun noteBaseline(context: Context, rateBytesPerSec: Long) {
+        if (rateBytesPerSec <= 0L) return
+        val kb = (rateBytesPerSec / 1024L).coerceIn(128L, 10240L)
+        val samples = baselineSamples(context).toMutableList()
+        samples.add(kb)
+        while (samples.size > MAX_BASELINE_SAMPLES) samples.removeAt(0)
+        prefs(context).edit().putString(KEY_BASELINE_SAMPLES, samples.joinToString(",")).apply()
+    }
+
+    private fun baselineSamples(context: Context): List<Long> {
+        val raw = prefs(context).getString(KEY_BASELINE_SAMPLES, "") ?: return emptyList()
+        if (raw.isBlank()) return emptyList()
+        return raw.split(",").mapNotNull { it.trim().toLongOrNull() }.filter { it > 0 }
+    }
+
+    /** 正常速率基线（字节/秒），取样本中位数，避免单次异常拉偏。 */
+    fun baselineBytesPerSec(context: Context): Long {
+        val samples = baselineSamples(context).sorted()
+        if (samples.isEmpty()) return 0L
+        val median = if (samples.size % 2 == 1) samples[samples.size / 2]
+        else (samples[samples.size / 2 - 1] + samples[samples.size / 2]) / 2
+        return median * 1024L
+    }
+
+    /** 供仪表盘显示基线（KB/s），0 表示尚无样本。 */
+    fun baselineKb(context: Context): Long = baselineBytesPerSec(context) / 1024L
+
+    /** 当前实际生效阈值的说明文本。 */
+    fun thresholdText(context: Context): String {
+        val configured = prefs(context).getLong(KEY_LOW_KB, DEFAULT_LOW_KB).coerceIn(128L, 8192L)
+        val effective = lowKb(context)
+        return if (adaptive(context) && effective < configured) {
+            "阈值 $effective KB/s（自适应，设定 $configured）"
+        } else {
+            "阈值 $configured KB/s"
+        }
+    }
 
     fun burstSeconds(context: Context): Int =
         intPref(context, KEY_BURST_SECONDS, 10).coerceIn(5, 120)
@@ -324,12 +391,8 @@ object SmartScheduler {
         return if (System.currentTimeMillis() - at < ttl) ok else true
     }
 
-    /** 总收发字节；设备不支持时返回 -1。 */
-    fun totalBytes(): Long {
-        val rx = TrafficStats.getTotalRxBytes()
-        val tx = TrafficStats.getTotalTxBytes()
-        return if (rx < 0 || tx < 0) -1L else rx + tx
-    }
+    /** 纯 WiFi 收发字节（扣除移动数据）；设备不支持时返回 -1。 */
+    fun totalBytes(): Long = WifiTraffic.total()
 
     private fun pending(context: Context, action: String, code: Int): PendingIntent {
         val intent = Intent(context, SmartReceiver::class.java).setAction(action)
@@ -349,8 +412,33 @@ object SmartScheduler {
         manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, trigger, pending(context, action, code))
     }
 
-    fun scheduleSample(context: Context, delayMillis: Long = SAMPLE_INTERVAL_MS) =
+    fun scheduleSample(context: Context, delayMillis: Long = SAMPLE_INTERVAL_MS) {
         alarm(context, ACTION_SAMPLE, REQ_SAMPLE, delayMillis)
+        prefs(context).edit()
+            .putLong(KEY_NEXT_SAMPLE_AT, System.currentTimeMillis() + delayMillis.coerceAtLeast(1_000L))
+            .apply()
+    }
+
+    /** 今日已执行的自动重置次数（含智能与固定周期，按 DATE 分日）。 */
+    fun todayResetCount(context: Context): Int {
+        val prefs = prefs(context)
+        val today = SimpleDateFormat("yyyyMMdd", Locale.getDefault()).format(Date())
+        if (prefs.getString(KEY_DAILY_DAY, "") != today) return 0
+        return prefs.getInt(KEY_DAILY_COUNT, 0)
+    }
+
+    /** 距离下次采样的倒计时（秒）；未启用或无记录返回 0。 */
+    fun nextSampleSeconds(context: Context): Long {
+        val at = prefs(context).getLong(KEY_NEXT_SAMPLE_AT, 0L)
+        if (at <= 0L) return 0L
+        return ((at - System.currentTimeMillis()) / 1000L).coerceAtLeast(0L)
+    }
+
+    /** 保护期剩余分钟；不在保护期返回 0。 */
+    fun protectRemainingMinutes(context: Context): Long {
+        val remaining = prefs(context).getLong(KEY_PROTECT_UNTIL, 0L) - System.currentTimeMillis()
+        return if (remaining > 0L) remaining / 60_000L + 1 else 0L
+    }
 
     fun scheduleVerify(context: Context, delayMillis: Long = VERIFY_DELAY_MS) =
         alarm(context, ACTION_VERIFY, REQ_VERIFY, delayMillis)
@@ -433,19 +521,47 @@ object SmartScheduler {
             .mapNotNull { it.toLongOrNull() }
             .filter { it > 0L }
             .sorted()
-        if (times.size < 3) return null
-        val gaps = times.zipWithNext { a, b -> b - a }
-            .filter { it >= 5 * 60_000L && it <= 24 * 60 * 60_000L }
-        if (gaps.isEmpty()) return null
-        val median = gaps.sorted()[gaps.size / 2]
-        val minutes = Math.ceil(median * 0.8 / (5 * 60_000L)).toInt() * 5
-        return minutes.coerceIn(AlarmScheduler.MIN_INTERVAL_MINUTES, AlarmScheduler.MAX_INTERVAL_MINUTES)
+        return Logic.suggestIntervalMinutes(
+            times,
+            minInterval = AlarmScheduler.MIN_INTERVAL_MINUTES,
+            maxInterval = AlarmScheduler.MAX_INTERVAL_MINUTES,
+        )
     }
 
     fun suggestIntervalText(context: Context): String {
         val minutes = suggestIntervalMinutes(context)
             ?: return "自学习建议 · 至少 3 次重置后可用"
         return "自学习建议：${Utils.intervalLabel(minutes)}（点击应用）"
+    }
+
+    /** 记录一次确认限速发生的小时，用于学习高发时段。 */
+    fun noteSlowHour(context: Context, atMillis: Long = System.currentTimeMillis()) {
+        val cal = Calendar.getInstance().apply { timeInMillis = atMillis }
+        val hour = cal.get(Calendar.HOUR_OF_DAY)
+        val counts = slowHourCounts(context).toMutableList()
+        while (counts.size < 24) counts.add(0L)
+        counts[hour] = (counts[hour] + 1).coerceAtMost(999L)
+        prefs(context).edit().putString(KEY_SLOW_HOURS, counts.joinToString(",")).apply()
+    }
+
+    private fun slowHourCounts(context: Context): MutableList<Long> {
+        val raw = prefs(context).getString(KEY_SLOW_HOURS, "").orEmpty()
+        if (raw.isBlank()) return MutableList(24) { 0L }
+        val list = raw.split(",").map { it.trim().toLongOrNull() ?: 0L }.toMutableList()
+        while (list.size < 24) list.add(0L)
+        return list
+    }
+
+    /** 高发限速时段（小时列表），按出现次数降序，至少达到最小次数。 */
+    fun peakSlowHours(context: Context): List<Int> =
+        Logic.peakHours(slowHourCounts(context), SLOW_HOUR_MIN_COUNT.toLong())
+
+    /** 仪表盘时段建议文本；无足够样本时返回空串。 */
+    fun slowHourText(context: Context): String {
+        val hours = peakSlowHours(context)
+        if (hours.isEmpty()) return ""
+        val label = hours.take(3).joinToString("、") { String.format(Locale.getDefault(), "%02d时", it) }
+        return "限速高发：$label · 建议在这些时段前主动重置"
     }
 
     /** 免打扰：默认 23:00 ~ 07:00，可配置；跨夜时段正确处理。 */
@@ -462,10 +578,7 @@ object SmartScheduler {
         if (!dndEnabled(context)) return false
         val cal = Calendar.getInstance().apply { timeInMillis = now }
         val minute = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
-        val start = dndStartMinute(context)
-        val end = dndEndMinute(context)
-        if (start == end) return false
-        return if (start < end) minute in start until end else minute >= start || minute < end
+        return Logic.isQuietMinute(minute, dndStartMinute(context), dndEndMinute(context))
     }
 
     /** 保护期内、冷却中、免打扰或今日已达上限时，不允许执行自动重置。 */
@@ -553,6 +666,33 @@ object SmartScheduler {
         return (cooldownMs(context) / 60_000L).toInt()
     }
 
+    /**
+     * 配置冲突提示：列出当前会导致「静默不动作」的配置问题，供打开设置时提醒用户。
+     * 1. 仅大流量应用已开但列表为空；
+     * 2. 免打扰时段长度 ≥ 固定周期，自动重置几乎全被跳过；
+     * 3. 已绑定其它 MiFi 设备，当前 WiFi 不匹配。
+     */
+    fun configWarnings(context: Context): List<String> {
+        val warnings = mutableListOf<String>()
+        if (heavyOnly(context) && heavyPackages(context).isEmpty()) {
+            warnings += "已开启「仅大流量应用」但未勾选任何应用，当前退化为「仅亮屏」判定"
+        }
+        if (dndEnabled(context)) {
+            val start = dndStartMinute(context)
+            val end = dndEndMinute(context)
+            if (start != end) {
+                val length = if (start < end) end - start else (1440 - start) + end
+                if (length >= AlarmScheduler.getIntervalMinutes(context)) {
+                    warnings += "免打扰时段（${length} 分钟）不短于固定周期，自动重置可能被全部跳过"
+                }
+            }
+        }
+        if (boundBssid(context).isNotBlank() && isWifi(context) && !matchesBoundDevice(context)) {
+            warnings += "已绑定其它 MiFi 设备，当前 WiFi 不匹配，不会执行重置"
+        }
+        return warnings
+    }
+
     /** 仪表盘展示用状态。智能策略是固定周期之外的辅助检测。 */
     fun statusText(context: Context): String {
         if (!isEnabled(context)) return "智能辅助 · 未启用"
@@ -583,5 +723,23 @@ object SmartScheduler {
             return "疑似限速 · 等待空闲 ${waited / 60_000L + 1} 分钟"
         }
         return "正常 · 正在监测"
+    }
+
+    /**
+     * 仪表盘状态补充：今日已重置次数 / 保护期剩余 / 下次检测倒计时。
+     * 未启用智能辅助时返回空串由界面隐藏。
+     */
+    fun statusDetailText(context: Context): String {
+        if (!isEnabled(context)) return ""
+        val parts = mutableListOf<String>()
+        parts += "今日已重置 ${todayResetCount(context)}/${dailyLimit(context)} 次"
+        val protect = protectRemainingMinutes(context)
+        if (protect > 0L) parts += "保护期剩余 $protect 分钟"
+        val next = nextSampleSeconds(context)
+        if (next > 0L) {
+            parts += if (next >= 60) "下次检测 ${next / 60} 分 ${next % 60} 秒后"
+            else "下次检测 ${next} 秒后"
+        }
+        return parts.joinToString(" · ")
     }
 }

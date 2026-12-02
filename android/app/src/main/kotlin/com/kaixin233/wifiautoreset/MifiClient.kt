@@ -120,6 +120,26 @@ object MifiClient {
     fun factoryReset(): String = request("device_restore_factory")
 
     /**
+     * 只读实时状态（电量 / 信号 / 在线设备数 / 运行时长），对应 json_status_info。
+     * 仅按需调用（如重置前确认设备在线、用户手动查看），不做任何轮询。
+     */
+    fun statusInfo(): String = request("status_info")
+
+    /** 只读设备信息（型号 / 固件版本），对应 json_homepage_info。 */
+    fun deviceInfo(): String = request("homepage_info")
+
+    /**
+     * 重置前确认设备是否在线且响应正常。用短超时只读探测，异常一律视为不在线。
+     * 这样可避免设备已关机 / 重启中仍发送恢复出厂，导致「已执行但设备无反应」。
+     */
+    fun isDeviceOnline(): Boolean = try {
+        val text = statusInfo()
+        text.isNotBlank() && !text.contains("api not found", ignoreCase = true)
+    } catch (_: Exception) {
+        false
+    }
+
+    /**
      * 目标设备指纹：MiFi-281F 固件对 login.cgi 返回 realm="Highwmg" 的 Digest challenge。
      * 用短超时探测，连到别的 WiFi（或设备重启中）时返回 false，全程不需要定位权限。
      */

@@ -114,7 +114,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="10dp"
-                android:text="双击悬浮窗即可关闭" />
+                android:text="单击悬浮窗暂停/恢复智能辅助，双击关闭" />
 
             <Button
                 android:id="@+id/btn_overlay_style"
@@ -123,6 +123,17 @@
                 android:layout_marginTop="8dp"
                 android:background="@drawable/bg_button_ghost"
                 android:text="悬浮窗样式：两行（可拖动）"
+                android:textAllCaps="false"
+                android:textColor="@color/primary"
+                android:textSize="13sp" />
+
+            <Button
+                android:id="@+id/btn_overlay_font"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:background="@drawable/bg_button_ghost"
+                android:text="悬浮窗字号：9sp"
                 android:textAllCaps="false"
                 android:textColor="@color/primary"
                 android:textSize="13sp" />
@@ -332,6 +343,16 @@
                 android:textStyle="bold" />
 
             <TextView
+                android:id="@+id/text_smart_detail"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:gravity="center"
+                android:textColor="@color/text_muted"
+                android:textSize="12sp"
+                android:visibility="gone" />
+
+            <TextView
                 android:id="@+id/text_suggest"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -341,6 +362,16 @@
                 android:text="自学习建议 · 至少 3 次重置后可用"
                 android:textColor="@color/text_muted"
                 android:textSize="12sp" />
+
+            <TextView
+                android:id="@+id/text_slow_hour"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:gravity="center"
+                android:textColor="@color/text_muted"
+                android:textSize="12sp"
+                android:visibility="gone" />
 
             <Button
                 android:id="@+id/btn_smart_settings"
@@ -394,6 +425,16 @@
                 android:layout_marginTop="8dp"
                 android:background="@drawable/bg_button_ghost"
                 android:text="打开管理页面"
+                android:textAllCaps="false"
+                android:textColor="@color/primary" />
+
+            <Button
+                android:id="@+id/btn_device_status"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:background="@drawable/bg_button_ghost"
+                android:text="查看设备状态（按需读取）"
                 android:textAllCaps="false"
                 android:textColor="@color/primary" />
         </LinearLayout>

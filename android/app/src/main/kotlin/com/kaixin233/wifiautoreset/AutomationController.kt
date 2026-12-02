@@ -242,7 +242,17 @@ class AutomationController(
     private fun updateCountdown() {
         // 固定周期倒计时始终按主任务显示；智能辅助状态单独一行展示。
         view.find<TextView>(R.id.text_smart_status).text = SmartScheduler.statusText(activity)
+        val detail = SmartScheduler.statusDetailText(activity)
+        view.find<TextView>(R.id.text_smart_detail).apply {
+            text = detail
+            visibility = if (detail.isEmpty()) View.GONE else View.VISIBLE
+        }
         view.find<TextView>(R.id.text_suggest).text = SmartScheduler.suggestIntervalText(activity)
+        val slowHourText = SmartScheduler.slowHourText(activity)
+        view.find<TextView>(R.id.text_slow_hour).apply {
+            text = slowHourText
+            visibility = if (slowHourText.isEmpty()) View.GONE else View.VISIBLE
+        }
         val countdown = view.find<TextView>(R.id.text_countdown)
         val absolute = view.find<TextView>(R.id.text_next_absolute)
         if (!enabled) {

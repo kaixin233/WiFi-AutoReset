@@ -15,6 +15,8 @@ class BootReceiver : BroadcastReceiver() {
             }
             if (AlarmScheduler.isEnabled(app)) AlarmScheduler.schedule(app)
             if (SmartScheduler.isEnabled(app)) SmartScheduler.scheduleSample(app, 5_000L)
+            // 悬浮窗开关开着就恢复显示：否则重启后开关仍为「开」，窗口却要等打开 App 才补拉。
+            OverlayService.ensureRunning(app)
         }
     }
 }

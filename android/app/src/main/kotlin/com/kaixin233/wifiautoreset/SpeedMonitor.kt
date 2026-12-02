@@ -1,10 +1,9 @@
 package com.kaixin233.wifiautoreset
 
-import android.net.TrafficStats
 import android.os.Handler
 import android.os.Looper
 
-/** 每秒采样一次总收发字节差，换算成 B/s。 */
+/** 每秒采样一次纯 WiFi 收发字节差（扣除移动数据），换算成 B/s。 */
 class SpeedMonitor(private val onSample: (Long, Long) -> Unit) {
     private val handler = Handler(Looper.getMainLooper())
     private var lastRx = -1L
@@ -15,8 +14,8 @@ class SpeedMonitor(private val onSample: (Long, Long) -> Unit) {
     private val tick = object : Runnable {
         override fun run() {
             if (!running) return
-            val rx = TrafficStats.getTotalRxBytes()
-            val tx = TrafficStats.getTotalTxBytes()
+            val rx = WifiTraffic.rx()
+            val tx = WifiTraffic.tx()
             val now = System.currentTimeMillis()
             if (lastAt > 0 && rx >= 0 && tx >= 0 && lastRx >= 0 && lastTx >= 0) {
                 val seconds = (now - lastAt) / 1000.0
@@ -36,8 +35,8 @@ class SpeedMonitor(private val onSample: (Long, Long) -> Unit) {
 
     fun start() {
         if (running) return
-        lastRx = TrafficStats.getTotalRxBytes()
-        lastTx = TrafficStats.getTotalTxBytes()
+        lastRx = WifiTraffic.rx()
+        lastTx = WifiTraffic.tx()
         lastAt = System.currentTimeMillis()
         running = true
         handler.post(tick)
