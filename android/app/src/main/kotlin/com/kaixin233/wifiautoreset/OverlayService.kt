@@ -158,10 +158,19 @@ class OverlayService : Service() {
         if (compact) {
             // 先套用当前字号再测量，尺寸才会跟着字号走；挂上后由 settleWindow 再校准一次。
             val sp = fontSp(this).toFloat()
-            view.find<TextView>(R.id.overlay_down).textSize = sp
-            view.find<TextView>(R.id.overlay_up).textSize = sp
+            val downView = view.find<TextView>(R.id.overlay_down)
+            val upView = view.find<TextView>(R.id.overlay_up)
+            downView.textSize = sp
+            upView.textSize = sp
+            // 关键：用最长可能数值填满两段文本再测量。若用 ↓0/↑0 这类短占位，
+            // 窗口宽度会偏窄，运行时 ↓12.3M/↑1.2M 超出固定宽度，上行被裁掉只剩下行。
+            downView.text = "↓ ${Utils.COMPACT_WIDTH_PROBE}"
+            upView.text = "↑ ${Utils.COMPACT_WIDTH_PROBE}"
             val spec = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
             view.measure(spec, spec)
+            // 测量完恢复初始值，避免闪一下占位文本；startMonitor 会立即写入真实速度。
+            downView.text = "↓0"
+            upView.text = "↑0"
         }
         val lp = WindowManager.LayoutParams(
             if (compact) pinnedWidth(view) else WindowManager.LayoutParams.WRAP_CONTENT,

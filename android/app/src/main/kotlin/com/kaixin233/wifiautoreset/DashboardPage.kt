@@ -7,25 +7,22 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
 import android.text.InputType
-import android.view.Gravity
 import android.view.View
 import android.widget.Button
 import android.widget.EditText
-import android.widget.LinearLayout
-import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 
-/** 单页仪表盘：实时网速、悬浮窗、定时任务、设备操作、后台保活与执行日志。 */
+/** 单页仪表盘：实时网速、悬浮窗、定时任务、设备操作与后台保活；执行日志独立成页。 */
 class DashboardPage(
     private val activity: Activity,
     override val view: View,
+    private val onOpenLogs: () -> Unit,
 ) : PageController {
 
     private var monitor: SpeedMonitor? = null
     private var automation: AutomationController? = null
-    private var logs: LogSectionController? = null
     private var pendingOverlayPermission = false
     private var updatingOverlaySwitch = false
 
@@ -53,18 +50,16 @@ class DashboardPage(
             }
         }
         view.find<Button>(R.id.btn_open_web).setOnClickListener { openManagementPage() }
-        view.find<Button>(R.id.btn_device_status).setOnClickListener { showDeviceStatus() }
+        view.find<Button>(R.id.btn_open_logs).setOnClickListener { onOpenLogs() }
 
         setupOverlaySwitch()
         setupOverlayStyle()
         automation = AutomationController(activity, view)
-        logs = LogSectionController(activity, view)
     }
 
     override fun onShow() {
         monitor?.start()
         automation?.onShow()
-        logs?.onShow()
         syncOverlaySwitch()
         // 划掉任务卡片后服务可能被回收：开关仍开时补拉，避免开关显示打开却没有悬浮窗。
         OverlayService.ensureRunning(activity)
@@ -77,7 +72,6 @@ class DashboardPage(
 
     override fun onResume() {
         automation?.onResume()
-        logs?.onResume()
         syncOverlaySwitch()
         if (pendingOverlayPermission) {
             pendingOverlayPermission = false
@@ -96,7 +90,6 @@ class DashboardPage(
         onHide()
         automation?.onDestroy()
         automation = null
-        logs = null
         monitor = null
     }
 
@@ -239,98 +232,6 @@ class DashboardPage(
         updatingOverlaySwitch = true
         switch.isChecked = checked
         updatingOverlaySwitch = false
-    }
-
-    /** 按需读取设备只读状态（电量/信号/在线数/运行时长），不做任何轮询。 */
-    private fun showDeviceStatus() {
-        if (!SmartScheduler.isTargetNetworkFresh(activity.applicationContext)) {
-            Toast.makeText(activity, "当前不是 MiFi-281F，无法读取设备状态", Toast.LENGTH_SHORT).show()
-            return
-        }
-        Toast.makeText(activity, "正在读取…", Toast.LENGTH_SHORT).show()
-        Utils.async<Pair<List<DeviceStatusParser.Item>, List<DeviceStatusParser.Item>>>(
-            {
-                val status = try {
-                    DeviceStatusParser.parse(MifiClient.statusInfo())
-                } catch (e: Exception) {
-                    listOf(DeviceStatusParser.Item("实时状态", "读取失败：${e.message}", true))
-                }
-                val info = try {
-                    DeviceStatusParser.parse(MifiClient.deviceInfo())
-                } catch (e: Exception) {
-                    listOf(DeviceStatusParser.Item("设备信息", "读取失败：${e.message}", true))
-                }
-                status to info
-            },
-            { result, error ->
-                if (error != null || result == null) {
-                    Toast.makeText(
-                        activity,
-                        "读取失败：${error?.message ?: "无数据"}",
-                        Toast.LENGTH_SHORT,
-                    ).show()
-                } else {
-                    showStatusDialog(result.first, result.second)
-                }
-            },
-        )
-    }
-
-    /** 两段式 key-value 排版：字段中文名在左、值在右，失败项标红。 */
-    private fun showStatusDialog(
-        status: List<DeviceStatusParser.Item>,
-        info: List<DeviceStatusParser.Item>,
-    ) {
-        val container = LinearLayout(activity).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(0, 4, 0, 4)
-        }
-
-        fun addSection(title: String, items: List<DeviceStatusParser.Item>) {
-            container.addView(TextView(activity).apply {
-                text = title
-                textSize = 14f
-                setTextColor(activity.resources.getColor(R.color.primary, activity.theme))
-                setPadding(0, 10, 0, 4)
-            })
-            items.forEach { item ->
-                val row = LinearLayout(activity).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
-                    setPadding(0, 5, 0, 5)
-                }
-                row.addView(TextView(activity).apply {
-                    text = item.label
-                    textSize = 13f
-                    setTextColor(activity.resources.getColor(R.color.text_muted, activity.theme))
-                    layoutParams = LinearLayout.LayoutParams(
-                        0,
-                        LinearLayout.LayoutParams.WRAP_CONTENT,
-                        1f,
-                    )
-                })
-                row.addView(TextView(activity).apply {
-                    text = item.value
-                    textSize = 13f
-                    val color = if (item.failed) R.color.danger else R.color.text_primary
-                    setTextColor(activity.resources.getColor(color, activity.theme))
-                    layoutParams = LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.WRAP_CONTENT,
-                        LinearLayout.LayoutParams.WRAP_CONTENT,
-                    )
-                })
-                container.addView(row)
-            }
-        }
-
-        addSection("实时状态", status)
-        addSection("设备信息", info)
-        val scroll = ScrollView(activity).apply { addView(container) }
-        AlertDialog.Builder(activity)
-            .setTitle("设备状态（MiFi-281F）")
-            .setView(scroll)
-            .setPositiveButton("关闭", null)
-            .show()
     }
 
     /** 用系统浏览器打开随身 WiFi 管理页，不再在 App 内嵌 WebView。 */

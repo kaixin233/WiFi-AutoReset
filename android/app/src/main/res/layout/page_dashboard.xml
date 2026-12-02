@@ -456,12 +456,12 @@
                 android:textColor="@color/primary" />
 
             <Button
-                android:id="@+id/btn_device_status"
+                android:id="@+id/btn_open_logs"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="@dimen/gap_small"
                 android:background="@drawable/bg_button_ghost"
-                android:text="查看设备状态（按需读取）"
+                android:text="查看执行日志"
                 android:textAllCaps="false"
                 android:textColor="@color/primary" />
         </LinearLayout>
@@ -502,107 +502,5 @@
                 android:textColor="@color/primary" />
         </LinearLayout>
 
-        <LinearLayout
-            android:id="@+id/card_logs"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:background="@drawable/bg_card"
-            android:orientation="vertical"
-            android:padding="@dimen/card_padding">
-
-            <LinearLayout
-                android:id="@+id/header_logs"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:background="?android:attr/selectableItemBackground"
-                android:clickable="true"
-                android:gravity="center_vertical"
-                android:orientation="horizontal"
-                android:paddingTop="2dp"
-                android:paddingBottom="2dp">
-
-                <TextView
-                    style="@style/CardTitle"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:text="执行日志" />
-
-                <TextView
-                    android:id="@+id/text_logs_toggle"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="展开"
-                    android:textColor="@color/primary"
-                    android:textSize="13sp"
-                    android:textStyle="bold" />
-            </LinearLayout>
-
-            <LinearLayout
-                android:id="@+id/logs_content"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="@dimen/gap_large"
-                android:orientation="vertical"
-                android:visibility="gone">
-
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal">
-
-                    <Switch
-                        android:id="@+id/switch_logs"
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:minWidth="0dp"
-                        android:text="记录日志"
-                        android:textColor="@color/text_primary"
-                        android:textSize="13sp" />
-
-                    <Button
-                        android:id="@+id/btn_clear"
-                        android:layout_width="wrap_content"
-                        android:layout_height="34dp"
-                        android:background="@drawable/bg_button_ghost"
-                        android:minWidth="0dp"
-                        android:paddingStart="14dp"
-                        android:paddingEnd="14dp"
-                        android:text="清空"
-                        android:textAllCaps="false"
-                        android:textColor="@color/primary"
-                        android:textSize="13sp" />
-                </LinearLayout>
-
-                <TextView
-                    android:id="@+id/text_logs_hint"
-                    style="@style/CardHint"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="@dimen/gap_small"
-                    android:text="日志已关闭"
-                    android:visibility="gone" />
-
-                <LinearLayout
-                    android:id="@+id/log_list"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="@dimen/gap_medium"
-                    android:orientation="vertical" />
-
-                <TextView
-                    android:id="@+id/text_empty"
-                    style="@style/CardHint"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:gravity="center"
-                    android:paddingTop="10dp"
-                    android:paddingBottom="10dp"
-                    android:text="暂无执行记录"
-                    android:visibility="gone" />
-            </LinearLayout>
-        </LinearLayout>
     </LinearLayout>
 </ScrollView>

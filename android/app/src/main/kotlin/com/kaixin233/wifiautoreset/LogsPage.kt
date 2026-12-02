@@ -9,27 +9,15 @@ import android.widget.LinearLayout
 import android.widget.Switch
 import android.widget.TextView
 
-/**
- * 仪表盘内可折叠的执行日志区块：默认收起，展开后显示最近 8 条记录。
- */
-class LogSectionController(
+/** 独立执行日志页：整页显示最近 100 条记录，支持开关记录与一键清空。 */
+class LogsPage(
     private val activity: Activity,
-    private val view: View,
-) {
+    override val view: View,
+) : PageController {
+
     private val logList = view.find<LinearLayout>(R.id.log_list)
-    private var expanded = false
 
     init {
-        expanded = AlarmScheduler.prefs(activity).getBoolean(KEY_EXPANDED, false)
-        applyExpanded()
-
-        view.find<View>(R.id.header_logs).setOnClickListener {
-            expanded = !expanded
-            AlarmScheduler.prefs(activity).edit().putBoolean(KEY_EXPANDED, expanded).apply()
-            applyExpanded()
-            if (expanded) refresh()
-        }
-
         val switchLogs = view.find<Switch>(R.id.switch_logs)
         switchLogs.isChecked = AppLog.isEnabled(activity)
         switchLogs.setOnCheckedChangeListener { _, checked ->
@@ -57,15 +45,9 @@ class LogSectionController(
         refresh()
     }
 
-    fun onShow() = refresh()
+    override fun onShow() = refresh()
 
-    fun onResume() = refresh()
-
-    private fun applyExpanded() {
-        view.find<View>(R.id.logs_content).visibility =
-            if (expanded) View.VISIBLE else View.GONE
-        view.find<TextView>(R.id.text_logs_toggle).text = if (expanded) "收起" else "展开"
-    }
+    override fun onResume() = refresh()
 
     private fun refresh() {
         val logs = AppLog.read(activity).take(MAX_VISIBLE)
@@ -89,13 +71,12 @@ class LogSectionController(
             logList.addView(row, lp)
         }
         view.find<View>(R.id.text_empty).visibility =
-            if (logs.isEmpty() && expanded) View.VISIBLE else View.GONE
+            if (logs.isEmpty()) View.VISIBLE else View.GONE
         view.find<View>(R.id.text_logs_hint).visibility =
             if (AppLog.isEnabled(activity)) View.GONE else View.VISIBLE
     }
 
     companion object {
-        private const val KEY_EXPANDED = "logs_expanded"
-        private const val MAX_VISIBLE = 8
+        private const val MAX_VISIBLE = 100
     }
 }

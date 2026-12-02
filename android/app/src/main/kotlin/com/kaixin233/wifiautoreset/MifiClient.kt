@@ -125,9 +125,6 @@ object MifiClient {
      */
     fun statusInfo(): String = request("status_info")
 
-    /** 只读设备信息（型号 / 固件版本），对应 json_homepage_info。 */
-    fun deviceInfo(): String = request("homepage_info")
-
     /**
      * 重置前确认设备是否在线且响应正常。用短超时只读探测，异常一律视为不在线。
      * 这样可避免设备已关机 / 重启中仍发送恢复出厂，导致「已执行但设备无反应」。

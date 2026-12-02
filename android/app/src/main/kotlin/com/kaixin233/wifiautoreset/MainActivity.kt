@@ -13,12 +13,14 @@ import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
+import android.widget.TextView
 import android.widget.Toast
 
-/** 纯原生单页主界面：标题栏 + 仪表盘，所有功能集中在一个可滚动页面。 */
+/** 纯原生主界面：标题栏 + 仪表盘 / 独立日志页，在同一 Activity 内切换。 */
 class MainActivity : Activity() {
 
-    private var page: DashboardPage? = null
+    private var page: PageController? = null
+    private var isLogsPage = false
     private var headerBasePaddingTop: Int? = null
     private var containerBasePaddingBottom: Int? = null
 
@@ -27,9 +29,8 @@ class MainActivity : Activity() {
         setContentView(R.layout.activity_main)
         setupEdgeToEdge()
 
-        val holder = findViewById<ViewGroup>(R.id.container)
-        val pageView = layoutInflater.inflate(R.layout.page_dashboard, holder, false)
-        page = DashboardPage(this, pageView).also { holder.addView(it.view) }
+        findViewById<View>(R.id.btn_back).setOnClickListener { showDashboard() }
+        showDashboard()
 
         requestNotificationPermissionIfNeeded()
         // 若任一自动任务已启用但守护服务未运行（如被系统清理后重新进入），补拉一次。
@@ -37,6 +38,41 @@ class MainActivity : Activity() {
             KeepAliveService.start(this)
         }
         if (SmartScheduler.isEnabled(this)) SmartScheduler.scheduleSample(this)
+    }
+
+    /** 切换页面：先销毁旧页面，再挂载新页面并同步标题栏。 */
+    private fun swapPage(next: PageController, titleRes: Int, logs: Boolean) {
+        page?.onHide()
+        page?.onDestroy()
+        val holder = findViewById<ViewGroup>(R.id.container)
+        holder.removeAllViews()
+        page = next.also { holder.addView(it.view) }
+        isLogsPage = logs
+        findViewById<TextView>(R.id.toolbar_title).setText(titleRes)
+        findViewById<View>(R.id.btn_back).visibility =
+            if (logs) View.VISIBLE else View.GONE
+        next.onShow()
+    }
+
+    private fun showDashboard() {
+        val holder = findViewById<ViewGroup>(R.id.container)
+        val pageView = layoutInflater.inflate(R.layout.page_dashboard, holder, false)
+        swapPage(
+            DashboardPage(this, pageView, onOpenLogs = { showLogs() }),
+            R.string.title_dashboard,
+            false,
+        )
+    }
+
+    private fun showLogs() {
+        val holder = findViewById<ViewGroup>(R.id.container)
+        val pageView = layoutInflater.inflate(R.layout.page_logs, holder, false)
+        swapPage(LogsPage(this, pageView), R.string.title_logs, true)
+    }
+
+    /** 返回键：在日志页时退回仪表盘，而不是直接退出应用。 */
+    override fun onBackPressed() {
+        if (isLogsPage) showDashboard() else super.onBackPressed()
     }
 
     override fun onResume() {

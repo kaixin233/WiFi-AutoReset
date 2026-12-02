@@ -1,5 +1,7 @@
 package com.kaixin233.wifiautoreset
 
+import java.util.Locale
+
 /**
  * 纯逻辑判定函数：不依赖 Android / Context，便于 JVM 单元测试。
  * SmartScheduler / SmartReceiver 复用这里的实现，避免「界面逻辑」与「测试断言」两套代码漂移。
@@ -71,4 +73,20 @@ object Logic {
             .filter { it.second >= minCount }
             .sortedByDescending { it.second }
             .map { it.first }
+
+    /** 单行悬浮窗宽度测量占位数值，须不短于 compactSpeed 的任何输出。 */
+    const val COMPACT_WIDTH_PROBE = "888.8M"
+
+    /** 紧凑速度文本（纯 JVM，可单测）：如 12M / 999K / 0，最长 5 字符。 */
+    fun compactSpeed(bytes: Long): String = when {
+        bytes <= 0 -> "0"
+        bytes < 1024 -> bytes.toString()
+        bytes < 1024 * 1024 -> String.format(Locale.ROOT, "%.0fK", bytes / 1024.0)
+        bytes >= 10 * 1024 * 1024 -> String.format(Locale.ROOT, "%.0fM", bytes / (1024.0 * 1024.0))
+        else -> String.format(Locale.ROOT, "%.1fM", bytes / (1024.0 * 1024.0))
+    }
+
+    /** 占位文本能否覆盖某速度的紧凑输出，供单元测试断言防止上行被裁回归。 */
+    fun compactProbeCovers(bytes: Long): Boolean =
+        compactSpeed(bytes).length <= COMPACT_WIDTH_PROBE.length
 }

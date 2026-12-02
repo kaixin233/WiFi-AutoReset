@@ -2,4 +2,5 @@
 <resources>
     <string name="app_name">WiFi 自动重置</string>
     <string name="title_dashboard">仪表盘</string>
+    <string name="title_logs">执行日志</string>
 </resources>
