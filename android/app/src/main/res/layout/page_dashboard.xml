@@ -115,6 +115,17 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="10dp"
                 android:text="双击悬浮窗即可关闭" />
+
+            <Button
+                android:id="@+id/btn_overlay_style"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:background="@drawable/bg_button_ghost"
+                android:text="悬浮窗样式：两行（可拖动）"
+                android:textAllCaps="false"
+                android:textColor="@color/primary"
+                android:textSize="13sp" />
         </LinearLayout>
 
         <LinearLayout

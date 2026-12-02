@@ -54,6 +54,18 @@ object Utils {
         else -> String.format(Locale.ROOT, "%5.2f MB/s", bytes / (1024.0 * 1024.0))
     }
 
+    /**
+     * 单行贴顶悬浮窗专用：紧凑速度文本，节省横向空间。
+     * 最大 5 字符（如 12.3M / 999K / 0），配合固定宽度布局不会引起尺寸变化。
+     */
+    fun formatSpeedCompact(bytes: Long): String = when {
+        bytes <= 0 -> "0"
+        bytes < 1024 -> bytes.toString()
+        bytes < 1024 * 1024 -> String.format(Locale.ROOT, "%.0fK", bytes / 1024.0)
+        bytes >= 10 * 1024 * 1024 -> String.format(Locale.ROOT, "%.0fM", bytes / (1024.0 * 1024.0))
+        else -> String.format(Locale.ROOT, "%.1fM", bytes / (1024.0 * 1024.0))
+    }
+
     /** 距离目标时间戳的倒计时，如「00:59:58」。targetMillis <= now 时返回「即将执行」。 */
     fun countdownText(targetMillis: Long, now: Long = System.currentTimeMillis()): String {
         val diff = targetMillis - now

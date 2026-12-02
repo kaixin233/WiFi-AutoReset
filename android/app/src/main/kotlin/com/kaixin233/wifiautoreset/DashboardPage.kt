@@ -50,6 +50,7 @@ class DashboardPage(
         view.find<Button>(R.id.btn_open_web).setOnClickListener { openManagementPage() }
 
         setupOverlaySwitch()
+        setupOverlayStyle()
         automation = AutomationController(activity, view)
         logs = LogSectionController(activity, view)
     }
@@ -120,6 +121,33 @@ class DashboardPage(
                     Toast.makeText(activity, "未找到悬浮窗设置页", Toast.LENGTH_SHORT).show()
                 }
             }
+        }
+    }
+
+    private fun setupOverlayStyle() {
+        val button = view.find<Button>(R.id.btn_overlay_style)
+        fun refreshLabel() {
+            button.text = when (OverlayService.getStyle(activity)) {
+                OverlayService.STYLE_COMPACT_TOP -> "悬浮窗样式：单行贴顶（固定）"
+                else -> "悬浮窗样式：两行（可拖动）"
+            }
+        }
+        refreshLabel()
+        button.setOnClickListener {
+            val labels = arrayOf("两行（可拖动）", "单行贴顶（固定，避开挖孔）")
+            AlertDialog.Builder(activity)
+                .setTitle("选择悬浮窗样式")
+                .setSingleChoiceItems(labels, OverlayService.getStyle(activity)) { dialog, which ->
+                    if (which != OverlayService.getStyle(activity)) {
+                        OverlayService.setStyle(activity, which)
+                        refreshLabel()
+                        OverlayService.requestRelayout(activity)
+                        Toast.makeText(activity, "样式已切换", Toast.LENGTH_SHORT).show()
+                    }
+                    dialog.dismiss()
+                }
+                .setNegativeButton("取消", null)
+                .show()
         }
     }
 

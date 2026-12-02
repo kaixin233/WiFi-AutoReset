@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.PixelFormat
 import android.graphics.Point
+import android.graphics.Rect
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -23,7 +24,12 @@ import kotlin.math.abs
 /**
  * 实时网速悬浮窗：前台服务承载一个透明小窗，显示下载 / 上传速率。
  *
- * v2.11.0 重构要点（解决 HyperOS3 竖屏无法拖到屏幕顶部）：
+ * 两种样式（v2.14.0 起）：
+ * - 两行经典：上下行各占一行，可拖动到任意位置。
+ * - 单行贴顶：上下行同排、固定 132×20dp；竖屏贴物理屏幕顶端并自动避开挖孔摄像头，
+ *   横屏沿用竖屏时的窗口尺寸并固定在顶端中间；位置固定不可拖动，双击关闭。
+ *
+ * 定位要点（v2.11.0 起）：
  * 1. HyperOS/MIUI 会对悬浮窗做状态栏避让，FLAG_LAYOUT_IN_SCREEN 下 lp.y = 0
  *    实际显示在状态栏下方；改用 FLAG_LAYOUT_NO_LIMITS 允许 LP 坐标为负，
  *    从而真正覆盖到物理屏幕最顶端。
@@ -31,10 +37,9 @@ import kotlin.math.abs
  *    每次挂载/拖动/自检都用 getLocationOnScreen 测量「LP 坐标 → 屏幕实际位置」
  *    的偏移，再按 getRealSize 得到的物理屏幕尺寸钳制实际显示位置。
  *    这样既能贴顶，又永远无法把窗口拖出物理屏幕。
- * 3. 偏好保存的是物理屏幕坐标而非 LP 坐标，横竖屏切换后按新的偏移反推，
- *    视觉位置保持稳定；旋转时创建全新 View，避开 parent 冲突。
+ * 3. 两行样式偏好保存的是物理屏幕坐标；旋转时创建全新 View，避开 parent 冲突。
  * 4. Service 与 Activity 双通道触发重布局，兼容部分 ROM 上 Service 配置变化回调不触发。
- * 5. 每秒自检：实际位置越界则钳制，窗口丢失则重建，权限撤销则清理开关。
+ * 5. 每秒自检：实际位置越界或偏离目标位置时纠正，窗口丢失则重建，权限撤销则清理开关。
  * 6. 省电：仅每秒采样一次 TrafficStats，无网络请求、无常驻轮询线程。
  */
 class OverlayService : Service() {
@@ -52,6 +57,9 @@ class OverlayService : Service() {
      */
     private var offsetX = 0
     private var offsetY = 0
+
+    private val compactStyle: Boolean
+        get() = getStyle(this) == STYLE_COMPACT_TOP
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -71,7 +79,7 @@ class OverlayService : Service() {
                 return START_NOT_STICKY
             }
             ACTION_RELAYOUT -> {
-                // 由 Activity 配置变化转发而来；确保前台通知仍有效（幂等），再重布局。
+                // 由 Activity 配置变化或样式切换转发而来；确保前台通知仍有效（幂等），再重布局。
                 startForegroundNotification()
                 if (isEnabled(this) && Settings.canDrawOverlays(this)) relayoutForRotation(0L)
                 return START_STICKY
@@ -143,10 +151,14 @@ class OverlayService : Service() {
      * 每次重建都用新 View，彻底避开 remove/add 同一 View 的 parent 冲突。
      */
     private fun createWindow(wm: WindowManager): Pair<View, WindowManager.LayoutParams> {
-        val view = LayoutInflater.from(this).inflate(R.layout.overlay_speed, null)
+        val compact = compactStyle
+        val view = LayoutInflater.from(this).inflate(
+            if (compact) R.layout.overlay_speed_compact else R.layout.overlay_speed,
+            null,
+        )
         val lp = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.WRAP_CONTENT,
+            if (compact) pinnedWidth(view) else WindowManager.LayoutParams.WRAP_CONTENT,
+            if (compact) pinnedHeight(view) else WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
@@ -161,10 +173,11 @@ class OverlayService : Service() {
         }
 
         val (sw, sh) = screenSize(wm)
-        val w = measuredWidth(view)
-        val h = measuredHeight(view)
+        val w = if (compact) lp.width else measuredWidth(view)
+        val h = if (compact) lp.height else measuredHeight(view)
         val prefs = AlarmScheduler.prefs(this)
-        // 偏好保存的是物理屏幕坐标；此时偏移未知，先原样写入，挂载后由 settleWindow 校正。
+        // 两行样式：偏好保存物理屏幕坐标，此时偏移未知，先原样写入，挂载后由 settleWindow 校正。
+        // 单行贴顶：初始坐标随意，挂载后由 targetPhysical 计算固定位置。
         lp.x = prefs.getInt(PREF_X, sw - w - edgePx())
         lp.y = prefs.getInt(PREF_Y, edgePx())
 
@@ -180,13 +193,12 @@ class OverlayService : Service() {
         view.post {
             if (!view.isAttachedToWindow) return@post
             measureOffset(view, lp)
-            val (sw, sh) = screenSize(wm)
             val w = if (view.width > 0) view.width else measuredWidth(view)
             val h = if (view.height > 0) view.height else measuredHeight(view)
-            val prefs = AlarmScheduler.prefs(this@OverlayService)
-            // 目标物理坐标来自偏好；减去偏移得到 LP 应使用的坐标。
-            val targetX = prefs.getInt(PREF_X, sw - w - edgePx())
-            val targetY = prefs.getInt(PREF_Y, edgePx())
+            val (sw, sh) = screenSize(wm)
+            // 贴顶样式在竖屏时记录真实窗口尺寸，横屏沿用，保证「横屏 = 竖屏窗口大小」。
+            if (compactStyle && isPortrait()) savePinnedSize(w, h)
+            val (targetX, targetY) = targetPhysical(wm, w, h, sw, sh)
             val (nx, ny) = clampPhysical(targetX - offsetX, targetY - offsetY, w, h, sw, sh)
             if (nx != lp.x || ny != lp.y) {
                 lp.x = nx
@@ -208,9 +220,80 @@ class OverlayService : Service() {
         offsetY = loc[1] - lp.y
     }
 
+    /** 计算窗口在物理屏幕上的目标位置（返回物理坐标，而非 LP 坐标）。 */
+    private fun targetPhysical(
+        wm: WindowManager,
+        w: Int,
+        h: Int,
+        sw: Int,
+        sh: Int,
+    ): Pair<Int, Int> {
+        val prefs = AlarmScheduler.prefs(this)
+        if (!compactStyle) {
+            return prefs.getInt(PREF_X, sw - w - edgePx()) to prefs.getInt(PREF_Y, edgePx())
+        }
+        // 单行贴顶：竖屏贴屏幕顶端并避开挖孔；横屏保持顶端中间。
+        var x = (sw - w) / 2
+        val y = 0
+        if (isPortrait()) {
+            val cutout = cutoutRect(wm)
+            if (cutout != null && cutout.bottom < sh / 2 && overlaps(x, y, w, h, cutout)) {
+                val gap = (4 * resources.displayMetrics.density).toInt()
+                val left = cutout.left - w - gap
+                val right = cutout.right + gap
+                x = when {
+                    left >= 0 -> left
+                    right + w <= sw -> right
+                    else -> x
+                }
+            }
+        }
+        return x to y
+    }
+
+    private fun overlaps(x: Int, y: Int, w: Int, h: Int, rect: Rect): Boolean =
+        x < rect.right && x + w > rect.left && y < rect.bottom && y + h > rect.top
+
+    /** 挖孔 / 刘海的物理区域；不同 API 走不同入口，失败时返回 null 由居中兜底。 */
+    @Suppress("DEPRECATION")
+    private fun cutoutRect(wm: WindowManager): Rect? = try {
+        when {
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.R ->
+                wm.currentWindowMetrics.windowInsets.displayCutout?.boundingRects?.firstOrNull()
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.P ->
+                wm.defaultDisplay.cutout?.boundingRects?.firstOrNull()
+            else -> null
+        }
+    } catch (_: Exception) {
+        null
+    }
+
+    private fun isPortrait(): Boolean =
+        resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT
+
+    private fun savePinnedSize(w: Int, h: Int) {
+        AlarmScheduler.prefs(this).edit()
+            .putInt(PREF_PINNED_W, w)
+            .putInt(PREF_PINNED_H, h)
+            .apply()
+    }
+
+    private fun pinnedWidth(view: View): Int {
+        val saved = AlarmScheduler.prefs(this).getInt(PREF_PINNED_W, 0)
+        if (saved > 0) return saved
+        return if (view.width > 0) view.width else (132 * resources.displayMetrics.density).toInt()
+    }
+
+    private fun pinnedHeight(view: View): Int {
+        val saved = AlarmScheduler.prefs(this).getInt(PREF_PINNED_H, 0)
+        if (saved > 0) return saved
+        return if (view.height > 0) view.height else (20 * resources.displayMetrics.density).toInt()
+    }
+
     /**
-     * 拖动：以「屏幕实际位置」为钳制对象，任何方向都无法移出物理屏幕，
-     * 但可以一直拖到 y = 0（物理屏幕最顶端，覆盖状态栏）。
+     * 拖动：仅两行样式可用，以「屏幕实际位置」为钳制对象，
+     * 任何方向都无法移出物理屏幕，但可以一直拖到 y = 0（物理屏幕最顶端）。
+     * 单行贴顶样式位置固定，只保留双击关闭。
      */
     private fun attachTouch(view: View, wm: WindowManager, lp: WindowManager.LayoutParams) {
         var anchorX = 0f
@@ -219,6 +302,27 @@ class OverlayService : Service() {
         var baseY = 0
         var moved = false
         var lastTapAt = 0L
+
+        if (compactStyle) {
+            view.setOnTouchListener { _, event ->
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> true
+                    MotionEvent.ACTION_UP -> {
+                        val now = SystemClock.elapsedRealtime()
+                        if (now - lastTapAt < 350L) {
+                            setEnabled(this@OverlayService, false)
+                            stopSelf()
+                        } else {
+                            lastTapAt = now
+                        }
+                        true
+                    }
+                    else -> false
+                }
+            }
+            return
+        }
+
         view.setOnTouchListener { v, event ->
             val touched = v ?: return@setOnTouchListener false
             when (event.actionMasked) {
@@ -275,7 +379,7 @@ class OverlayService : Service() {
         }
     }
 
-    /** 旋转后重建：新建 View，并按当前屏幕尺寸与偏移重新计算安全坐标。 */
+    /** 旋转或样式切换后重建：新建 View，并按当前屏幕尺寸与偏移重新计算安全坐标。 */
     private fun relayoutForRotation(delayMs: Long) {
         mainHandler.removeCallbacks(relayoutTask)
         if (delayMs > 0L) mainHandler.postDelayed(relayoutTask, delayMs)
@@ -304,7 +408,7 @@ class OverlayService : Service() {
         overlayView = null
         overlayParams = null
 
-        // 新建 View：从 SharedPreferences 读取物理坐标并按新屏幕重新钳制。
+        // 新建 View：从 SharedPreferences 读取样式与坐标，按新屏幕重新钳制。
         val (view, lp) = createWindow(wm)
         overlayView = view
         overlayParams = lp
@@ -322,13 +426,14 @@ class OverlayService : Service() {
         monitor?.stop()
         val down = view.find<TextView>(R.id.overlay_down)
         val up = view.find<TextView>(R.id.overlay_up)
+        val format = if (compactStyle) Utils::formatSpeedCompact else Utils::formatSpeedFixed
         monitor = SpeedMonitor { rx, tx ->
-            down.text = "↓ ${Utils.formatSpeedFixed(rx)}"
-            up.text = "↑ ${Utils.formatSpeedFixed(tx)}"
+            down.text = "↓ ${format(rx)}"
+            up.text = "↑ ${format(tx)}"
         }.also { it.start() }
     }
 
-    /** 每秒自检：实际位置越界则钳制，窗口丢失则重建，权限撤销则清理。 */
+    /** 每秒自检：实际位置越界或偏离目标位置时纠正，窗口丢失则重建，权限撤销则清理。 */
     private fun startSelfCheck() {
         if (selfCheckStarted) return
         selfCheckStarted = true
@@ -363,7 +468,8 @@ class OverlayService : Service() {
         val (sw, sh) = screenSize(wm)
         val w = if (view.width > 0) view.width else measuredWidth(view)
         val h = if (view.height > 0) view.height else measuredHeight(view)
-        val (nx, ny) = clampPhysical(lp.x, lp.y, w, h, sw, sh)
+        val (targetX, targetY) = targetPhysical(wm, w, h, sw, sh)
+        val (nx, ny) = clampPhysical(targetX - offsetX, targetY - offsetY, w, h, sw, sh)
         if (nx != lp.x || ny != lp.y) {
             lp.x = nx
             lp.y = ny
@@ -438,10 +544,18 @@ class OverlayService : Service() {
     companion object {
         const val ACTION_STOP = "com.kaixin233.wifiautoreset.ACTION_STOP_OVERLAY"
         const val ACTION_RELAYOUT = "com.kaixin233.wifiautoreset.ACTION_RELAYOUT_OVERLAY"
+
+        const val STYLE_TWO_ROWS = 0
+        const val STYLE_COMPACT_TOP = 1
+
         private const val PREF_OVERLAY_ENABLED = "overlay_enabled"
+        private const val PREF_STYLE = "overlay_style"
         // 保存的是物理屏幕坐标（含状态栏区域），不是 LP 坐标。
         private const val PREF_X = "overlay_x"
         private const val PREF_Y = "overlay_y"
+        // 贴顶样式的竖屏窗口尺寸（px），横屏沿用，避免旋转导致窗口大小变化。
+        private const val PREF_PINNED_W = "overlay_pinned_w"
+        private const val PREF_PINNED_H = "overlay_pinned_h"
 
         /** 仅表示本进程内窗口确实已加到 WindowManager；进程被杀或停止后归零。 */
         @Volatile
@@ -449,6 +563,16 @@ class OverlayService : Service() {
 
         fun isEnabled(context: Context): Boolean =
             AlarmScheduler.prefs(context).getBoolean(PREF_OVERLAY_ENABLED, false)
+
+        fun getStyle(context: Context): Int =
+            AlarmScheduler.prefs(context).getInt(PREF_STYLE, STYLE_TWO_ROWS)
+
+        /** 切换样式；下次创建窗口或触发重布局时立即生效。 */
+        fun setStyle(context: Context, style: Int) {
+            AlarmScheduler.prefs(context).edit()
+                .putInt(PREF_STYLE, if (style == STYLE_COMPACT_TOP) STYLE_COMPACT_TOP else STYLE_TWO_ROWS)
+                .apply()
+        }
 
         /** 供界面判断开关是否真实生效；服务启动到挂上窗口之间短暂为 false。 */
         fun isRunning(): Boolean = viewAttached
@@ -474,8 +598,8 @@ class OverlayService : Service() {
         }
 
         /**
-         * Activity 配置变化（横竖屏）时转发重布局请求。
-         * 即使某些 ROM 上没有回调 Service 的 onConfigurationChanged，也能重新钳制窗口。
+         * Activity 配置变化（横竖屏）或样式切换时转发重布局请求。
+         * 即使某些 ROM 上没有回调 Service 的 onConfigurationChanged，也能重新布局。
          */
         fun requestRelayout(context: Context) {
             if (!viewAttached || !isEnabled(context) || !Settings.canDrawOverlays(context)) return
