@@ -36,18 +36,37 @@ class DashboardPage(
         }
 
         view.find<Button>(R.id.btn_factory).setOnClickListener {
-            confirm("恢复出厂设置", "仅在当前 WiFi 为 MiFi-281F 时执行。此操作会清空随身 WiFi 全部配置并重启，手机将断网。确认继续？") {
-                if (!SmartScheduler.isTargetNetworkFresh(activity.applicationContext)) {
-                    throw IllegalStateException("当前不是 MiFi-281F 的 WiFi，已取消重置")
-                }
-                val body = MifiClient.factoryReset()
-                // 手动重置成功后刷新计时基准并重新排程：倒计时从这一刻重新开始。
-                val app = activity.applicationContext
-                AlarmScheduler.markReset(app)
-                SmartScheduler.noteExternalReset(app)
-                if (AlarmScheduler.isEnabled(app)) AlarmScheduler.schedule(app)
-                body
-            }
+            confirm(
+                "恢复出厂设置",
+                "仅在当前 WiFi 为 MiFi-281F 时执行。此操作会清空随身 WiFi 全部配置并重启，手机将断网。确认继续？",
+                action = {
+                    val app = activity.applicationContext
+                    val check = SmartScheduler.diagnoseTargetFresh(app)
+                    if (!check.ok) {
+                        // 给出具体原因，而不是笼统一句「不是 MiFi-281F」。
+                        throw IllegalStateException(targetIssueMessage(check.issue, check.detail))
+                    }
+                    val body = MifiClient.factoryReset()
+                    // 手动重置成功后刷新计时基准并重新排程：倒计时从这一刻重新开始。
+                    AlarmScheduler.markReset(app)
+                    SmartScheduler.noteExternalReset(app)
+                    if (AlarmScheduler.isEnabled(app)) AlarmScheduler.schedule(app)
+                    body
+                },
+                onFailure = { error ->
+                    val dialog = AlertDialog.Builder(activity)
+                        .setTitle("重置失败")
+                        .setMessage(error.message.orEmpty().ifBlank { "未知原因，请稍后重试" })
+                        .setNegativeButton("关闭", null)
+                    // 校验类失败可直接跳到智能设置里重新绑定 / 解除绑定。
+                    if (error is IllegalStateException) {
+                        dialog.setPositiveButton("打开智能设置") { _, _ ->
+                            SmartSettingsController(activity).show()
+                        }
+                    }
+                    dialog.show()
+                },
+            )
         }
         view.find<Button>(R.id.btn_open_web).setOnClickListener { openManagementPage() }
         view.find<Button>(R.id.btn_open_logs).setOnClickListener { onOpenLogs() }
@@ -244,7 +263,12 @@ class DashboardPage(
         }
     }
 
-    private fun confirm(title: String, message: String, action: () -> String) {
+    private fun confirm(
+        title: String,
+        message: String,
+        action: () -> String,
+        onFailure: ((Exception) -> Unit)? = null,
+    ) {
         AlertDialog.Builder(activity)
             .setTitle(title)
             .setMessage(message)
@@ -259,7 +283,11 @@ class DashboardPage(
                             Toast.makeText(activity, "已执行", Toast.LENGTH_SHORT).show()
                         } else {
                             AppLog.append(activity, LogEntry(LogEntry.now(), title, "失败"))
-                            Toast.makeText(activity, "失败：${error.message}", Toast.LENGTH_LONG).show()
+                            if (onFailure != null) {
+                                onFailure(error)
+                            } else {
+                                Toast.makeText(activity, "失败：${error.message}", Toast.LENGTH_LONG).show()
+                            }
                         }
                     },
                 )

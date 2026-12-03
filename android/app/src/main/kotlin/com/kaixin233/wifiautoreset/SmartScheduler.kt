@@ -6,8 +6,6 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.net.ConnectivityManager
-import android.net.NetworkCapabilities
 import android.net.wifi.WifiManager
 import android.os.Build
 import java.text.SimpleDateFormat
@@ -255,14 +253,13 @@ object SmartScheduler {
             .apply()
     }
 
-    /** 当前网络是否为 WiFi；不是 WiFi 时不做任何限速判断。 */
-    fun isWifi(context: Context): Boolean {
-        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-            ?: return false
-        val network = cm.activeNetwork ?: return false
-        val caps = cm.getNetworkCapabilities(network) ?: return false
-        return caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
-    }
+    /**
+     * 当前是否连着 WiFi；不是 WiFi 时不做任何限速判断。
+     *
+     * v2.19.0：不能只看 activeNetwork。随身 WiFi 被限速 / 断流时系统会把它判为
+     * 「无互联网」并把默认网络切到蜂窝，但 WiFi 本身仍然连着，此时依然应该允许重置。
+     */
+    fun isWifi(context: Context): Boolean = WifiRoute.isConnected(context)
 
     /** 读取 WiFi 名称 / BSSID 所需权限：Android 13+ 用「附近设备」，低版本用定位。 */
     fun wifiInfoPermissions(): Array<String> = arrayOf(
@@ -334,11 +331,16 @@ object SmartScheduler {
             .apply()
     }
 
-    /** 未绑定时返回 true；已绑定则必须与当前 BSSID 一致。 */
+    /**
+     * 未绑定时返回 true；已绑定则必须与当前 BSSID 一致。
+     *
+     * v2.19.0：读不到当前 BSSID（权限被系统回收、ROM 不返回、WiFi 无互联网）时，
+     * 「无法校验」不再被当成「不匹配」而一票否决；此时降级为固件指纹判定，
+     * 由 realm=Highwmg 继续保证只操作 MiFi-281F。
+     */
     fun matchesBoundDevice(context: Context): Boolean {
-        val bound = boundBssid(context)
-        if (bound.isBlank()) return true
-        return currentBssid(context).equals(bound, ignoreCase = true)
+        val verdict = bssidCheck(boundBssid(context), currentBssid(context))
+        return allowsFingerprintFallback(verdict)
     }
 
     /** 设置页展示用：当前设备绑定状态。 */
@@ -366,18 +368,46 @@ object SmartScheduler {
     }
 
     /** 强制实时探测目标设备：所有重置入口执行前使用，避免缓存导致切网后误重置。 */
-    fun isTargetNetworkFresh(context: Context): Boolean {
-        if (!isWifi(context) || !matchesBoundDevice(context)) return false
-        return refreshTarget(context)
+    fun isTargetNetworkFresh(context: Context): Boolean = diagnoseTargetFresh(context).ok
+
+    /**
+     * 分层诊断：把「不能重置」拆成具体原因，界面据此给出可操作的提示。
+     * 安全约束不变：仍必须确认固件指纹为 MiFi-281F 才放行。
+     */
+    fun diagnoseTargetFresh(context: Context): TargetCheck {
+        if (!isWifi(context)) {
+            saveTargetResult(context, false)
+            return TargetCheck.fail(TargetIssue.NO_WIFI)
+        }
+        val bound = boundBssid(context)
+        if (bound.isNotBlank()) {
+            val verdict = bssidCheck(bound, currentBssid(context))
+            if (verdict == BssidVerdict.MISMATCH) {
+                saveTargetResult(context, false)
+                return TargetCheck.fail(TargetIssue.BSSID_MISMATCH, "（已绑定 $bound）")
+            }
+            // UNREADABLE：无法读取 BSSID，降级为固件指纹判定，不再一票否决。
+        }
+        MifiClient.attach(context)
+        val probe = MifiClient.probeTargetDevice()
+        saveTargetResult(context, probe == ProbeResult.OK)
+        if (probe == ProbeResult.OK) return TargetCheck.ok()
+        val detail = if (probe == ProbeResult.ERROR) "（网关无响应）" else ""
+        return TargetCheck.fail(probeIssue(probe), detail)
     }
 
     private fun refreshTarget(context: Context): Boolean {
+        MifiClient.attach(context)
         val fresh = MifiClient.isTargetDevice()
+        saveTargetResult(context, fresh)
+        return fresh
+    }
+
+    private fun saveTargetResult(context: Context, ok: Boolean) {
         prefs(context).edit()
-            .putBoolean(KEY_TARGET_OK, fresh)
+            .putBoolean(KEY_TARGET_OK, ok)
             .putLong(KEY_TARGET_AT, System.currentTimeMillis())
             .apply()
-        return fresh
     }
 
     /** UI 展示用：只读缓存，绝不发网络请求（状态每秒刷新）。 */
@@ -688,7 +718,10 @@ object SmartScheduler {
             }
         }
         if (boundBssid(context).isNotBlank() && isWifi(context) && !matchesBoundDevice(context)) {
-            warnings += "已绑定其它 MiFi 设备，当前 WiFi 不匹配，不会执行重置"
+            warnings += "已绑定其它 MiFi 设备，当前 WiFi 不匹配，不会执行重置；请重新绑定或解除绑定"
+        }
+        if (boundBssid(context).isNotBlank() && isWifi(context) && !hasWifiInfoPermission(context)) {
+            warnings += "缺少「附近设备」权限，读不到当前 BSSID：绑定校验已降级为固件指纹识别；建议授予权限或解除绑定"
         }
         return warnings
     }

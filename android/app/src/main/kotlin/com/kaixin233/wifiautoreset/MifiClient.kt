@@ -1,8 +1,9 @@
 package com.kaixin233.wifiautoreset
 
+import android.content.Context
 import java.io.IOException
 import java.net.HttpURLConnection
-import java.net.URL
+import java.net.SocketTimeoutException
 import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -27,6 +28,15 @@ object MifiClient {
 
     class ApiException(message: String, val httpCode: Int = -1) : IOException(message)
 
+    /**
+     * 在任何请求 / 探测前调用：把连接固定到当前 WiFi 的 Network。
+     * 不调用时 WifiRoute 会退回系统默认路由，在「WiFi 无互联网 + 蜂窝在线」时会连错网卡。
+     */
+    fun attach(context: Context) = WifiRoute.refresh(context)
+
+    /** 统一入口：所有 HTTP 连接都必须经过 WifiRoute，不能直接 URL.openConnection()。 */
+    private fun open(url: String): HttpURLConnection = WifiRoute.open(url)
+
     private fun md5(input: String): String {
         val bytes = MessageDigest.getInstance("MD5").digest(input.toByteArray(Charsets.UTF_8))
         return bytes.joinToString("") { "%02x".format(it.toInt() and 0xff) }
@@ -34,7 +44,7 @@ object MifiClient {
 
     /** 每次请求独立获取 challenge，避免多个请求并发时互相覆盖 realm/nonce。 */
     private fun fetchChallenge(): Challenge {
-        val conn = URL("$BASE/login.cgi").openConnection() as HttpURLConnection
+        val conn = open("$BASE/login.cgi")
         conn.requestMethod = "GET"
         conn.connectTimeout = 5000
         conn.readTimeout = 5000
@@ -80,7 +90,7 @@ object MifiClient {
         repeat(2) {
             try {
                 val challenge = fetchChallenge()
-                val conn = URL(url).openConnection() as HttpURLConnection
+                val conn = open(url)
                 conn.requestMethod = "GET"
                 conn.setRequestProperty("Authorization", authorization("GET", challenge))
                 conn.connectTimeout = 8000
@@ -138,21 +148,48 @@ object MifiClient {
 
     /**
      * 目标设备指纹：MiFi-281F 固件对 login.cgi 返回 realm="Highwmg" 的 Digest challenge。
-     * 用短超时探测，连到别的 WiFi（或设备重启中）时返回 false，全程不需要定位权限。
+     * 连到别的 WiFi（或设备重启中）时返回 false，全程不需要定位权限。
      */
-    fun isTargetDevice(): Boolean {
-        val conn = URL("$BASE/login.cgi").openConnection() as HttpURLConnection
-        conn.requestMethod = "GET"
-        conn.connectTimeout = 1500
-        conn.readTimeout = 1500
-        conn.instanceFollowRedirects = false
-        return try {
-            conn.getHeaderField("WWW-Authenticate").orEmpty()
-                .contains("Highwmg", ignoreCase = true)
-        } catch (_: Exception) {
-            false
-        } finally {
-            conn.disconnect()
+    fun isTargetDevice(): Boolean = probeTargetDevice() == ProbeResult.OK
+
+    /**
+     * 细分探测结果，供界面把「为什么不能重置」讲清楚。
+     *
+     * v2.19.0 起超时从 1.5s 放宽到 3s，并做一次重试：随身 WiFi 被限速或重启时
+     * 网关响应会明显变慢，1.5s 太容易误判成「不是目标设备」。
+     */
+    fun probeTargetDevice(): ProbeResult {
+        var last = ProbeResult.ERROR
+        repeat(2) { attempt ->
+            val conn = open("$BASE/login.cgi")
+            conn.requestMethod = "GET"
+            conn.connectTimeout = 3000
+            conn.readTimeout = 3000
+            conn.instanceFollowRedirects = false
+            try {
+                val header = conn.getHeaderField("WWW-Authenticate").orEmpty()
+                if (header.contains("Highwmg", ignoreCase = true)) return ProbeResult.OK
+                val code = conn.responseCode
+                last = when {
+                    header.isNotBlank() -> ProbeResult.WRONG_REALM
+                    code in 200..299 -> ProbeResult.NO_CHALLENGE
+                    else -> ProbeResult.ERROR
+                }
+            } catch (_: SocketTimeoutException) {
+                last = ProbeResult.TIMEOUT
+            } catch (_: Exception) {
+                last = ProbeResult.ERROR
+            } finally {
+                conn.disconnect()
+            }
+            if (attempt == 0) {
+                try {
+                    Thread.sleep(300)
+                } catch (_: InterruptedException) {
+                    return last
+                }
+            }
         }
+        return last
     }
 }
