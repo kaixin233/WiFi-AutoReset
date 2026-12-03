@@ -102,7 +102,7 @@ class AutomationController(
             updateCountdown()
             Toast.makeText(
                 activity,
-                "已填入建议周期 ${Utils.intervalLabel(suggested)}，请点「保存设置」生效",
+                "已填入建议周期 ${Utils.intervalLabel(suggested)}，请点「保存周期设置」生效",
                 Toast.LENGTH_SHORT,
             ).show()
         }
@@ -211,7 +211,7 @@ class AutomationController(
 
     /**
      * 定时开关即时生效：写偏好、重排闹钟、同步守护服务。
-     * 不再依赖「保存设置」按钮，避免用户开关后直接退出导致配置没落盘。
+     * 不再依赖底部的「保存周期设置」按钮，避免用户开关后直接退出导致配置没落盘。
      */
     private fun applyEnabledNow() {
         AlarmScheduler.prefs(activity).edit()

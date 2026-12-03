@@ -1,7 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!-- primary = 填充色（按钮 / 选中态）；primary_text = 文字强调色。两者拆开才能在深色模式下分别达标。 -->
     <color name="primary">#2F6FE4</color>
     <color name="primary_dark">#1E4FA8</color>
+    <color name="primary_text">#2258BF</color>
     <color name="window_bg">#F7F9FF</color>
     <color name="card_bg">#FFFFFF</color>
     <color name="surface_bg">#F1F5FC</color>
@@ -10,6 +12,9 @@
     <color name="divider">#E3E8F2</color>
     <color name="success">#148C68</color>
     <color name="danger">#D43B4B</color>
+    <color name="danger_fill">#D43B4B</color>
+    <color name="danger_dark">#B62F3E</color>
     <color name="warn">#B8740A</color>
     <color name="nav_unchecked">#5C6885</color>
+    <color name="launcher_bg">#2F6FE4</color>
 </resources>

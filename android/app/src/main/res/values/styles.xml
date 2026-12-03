@@ -19,4 +19,13 @@
         <item name="android:textColor">@color/text_muted</item>
         <item name="android:textSize">12sp</item>
     </style>
+
+    <!-- 智能设置弹窗的分组小标题：把 20+ 项平铺列表切成可扫描的段落。 -->
+    <style name="SectionLabel">
+        <item name="android:textColor">@color/primary_text</item>
+        <item name="android:textSize">12sp</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:paddingTop">10dp</item>
+        <item name="android:paddingBottom">2dp</item>
+    </style>
 </resources>

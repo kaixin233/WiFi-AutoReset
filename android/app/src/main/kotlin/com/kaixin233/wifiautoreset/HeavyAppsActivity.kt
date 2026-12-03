@@ -80,7 +80,7 @@ class HeavyAppsActivity : Activity() {
         listView = findViewById(R.id.list_apps)
         listView.adapter = ArrayAdapter(
             this,
-            android.R.layout.simple_list_item_multiple_choice,
+            R.layout.item_app_choice,
             android.R.id.text1,
             labels,
         )

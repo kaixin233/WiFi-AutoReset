@@ -71,7 +71,7 @@ object Notifier {
             Notification.Builder(context)
         }
         val notification = builder
-            .setSmallIcon(R.drawable.ic_launcher)
+            .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(title)
             .setContentText(text)
             .setStyle(Notification.BigTextStyle().bigText(text))
@@ -97,7 +97,7 @@ object Notifier {
         manager(context).notify(
             SMART_NOTIFICATION_ID,
             builder
-                .setSmallIcon(R.drawable.ic_launcher)
+                .setSmallIcon(R.drawable.ic_notification)
                 .setContentTitle(title)
                 .setContentText(text)
                 .setStyle(Notification.BigTextStyle().bigText(text))
@@ -129,14 +129,14 @@ object Notifier {
             Notification.Builder(context)
         }
         val notification = builder
-            .setSmallIcon(R.drawable.ic_launcher)
+            .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle("10 秒后自动重置")
             .setContentText("检测到限速且当前空闲，点击可取消")
             .setContentIntent(cancel)
             .setAutoCancel(true)
             .setShowWhen(false)
-            .addAction(Notification.Action.Builder(R.drawable.ic_launcher, "取消", cancel).build())
-            .addAction(Notification.Action.Builder(R.drawable.ic_launcher, "立即重置", now).build())
+            .addAction(Notification.Action.Builder(R.drawable.ic_notification, "取消", cancel).build())
+            .addAction(Notification.Action.Builder(R.drawable.ic_notification, "立即重置", now).build())
             .build()
         manager(context).notify(SMART_NOTIFICATION_ID, notification)
     }
@@ -163,7 +163,7 @@ object Notifier {
             Notification.Builder(context)
         }
         return builder
-            .setSmallIcon(R.drawable.ic_launcher)
+            .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle("定时重置守护中")
             .setContentText("后台保持激活，确保定时重置准时执行")
             .setContentIntent(pi)
@@ -205,7 +205,7 @@ object Notifier {
             Notification.Builder(context)
         }
         return builder
-            .setSmallIcon(R.drawable.ic_launcher)
+            .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle("实时网速悬浮窗")
             .setContentText("双击悬浮窗即可关闭")
             .setContentIntent(pi)

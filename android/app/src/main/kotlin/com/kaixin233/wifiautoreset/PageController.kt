@@ -9,4 +9,6 @@ interface PageController {
     fun onHide() {}
     fun onResume() {}
     fun onDestroy() {}
+    /** 横竖屏切换（Activity 声明了 configChanges，需要页面自行重排）。 */
+    fun onConfigurationChanged() {}
 }

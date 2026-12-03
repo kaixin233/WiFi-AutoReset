@@ -22,9 +22,10 @@
             android:layout_width="48dp"
             android:layout_height="48dp"
             android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:contentDescription="返回"
             android:gravity="center"
             android:text="‹"
-            android:textColor="@color/primary"
+            android:textColor="@color/primary_text"
             android:textSize="30sp"
             android:visibility="gone" />
 

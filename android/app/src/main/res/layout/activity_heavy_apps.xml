@@ -3,12 +3,16 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:orientation="vertical"
-    android:padding="16dp">
+    android:paddingStart="@dimen/dashboard_side_padding"
+    android:paddingTop="@dimen/dashboard_top_padding"
+    android:paddingEnd="@dimen/dashboard_side_padding"
+    android:paddingBottom="@dimen/dashboard_bottom_padding">
 
     <TextView
         android:id="@+id/text_usage_status"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
+        android:textColor="@color/text_primary"
         android:textSize="13sp" />
 
     <Button
@@ -19,7 +23,7 @@
         android:background="@drawable/bg_button_ghost"
         android:text="授权使用情况访问"
         android:textAllCaps="false"
-        android:textColor="@color/primary" />
+        android:textColor="@color/primary_text" />
 
     <TextView
         android:id="@+id/text_usage_guide"
@@ -38,7 +42,7 @@
         android:background="@drawable/bg_button_ghost"
         android:text="自测当前前台应用"
         android:textAllCaps="false"
-        android:textColor="@color/primary" />
+        android:textColor="@color/primary_text" />
 
     <TextView
         android:id="@+id/text_test_result"
@@ -63,7 +67,9 @@
         android:layout_height="0dp"
         android:layout_weight="1"
         android:layout_marginTop="8dp"
-        android:choiceMode="multipleChoice" />
+        android:choiceMode="multipleChoice"
+        android:divider="@android:color/transparent"
+        android:dividerHeight="4dp" />
 
     <LinearLayout
         android:layout_width="match_parent"
@@ -79,7 +85,7 @@
             android:background="@drawable/bg_button_ghost"
             android:text="清空选择"
             android:textAllCaps="false"
-            android:textColor="@color/primary" />
+            android:textColor="@color/primary_text" />
 
         <Button
             android:id="@+id/btn_save_apps"

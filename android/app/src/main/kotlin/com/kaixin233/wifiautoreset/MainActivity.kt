@@ -92,6 +92,8 @@ class MainActivity : Activity() {
      */
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
+        // v2.20.0：Activity 声明了 configChanges，仪表盘需自行在单列 / 双列间切换。
+        page?.onConfigurationChanged()
         OverlayService.requestRelayout(this)
     }
 
@@ -184,10 +186,12 @@ class MainActivity : Activity() {
 
             window.decorView.setOnApplyWindowInsetsListener { v, insets ->
                 val bars = insets.getInsets(WindowInsets.Type.systemBars())
-                val header = findViewById<View>(R.id.toolbar_title)
+                // v2.20.0：insets 必须加给整个标题栏，而不是只加给标题 TextView。
+                // 只给标题加内边距时，日志页的返回箭头仍贴在状态栏下方，与标题明显不在同一水平线。
+                val toolbar = findViewById<View>(R.id.toolbar)
                 val container = findViewById<View>(R.id.container)
-                val headerTop = headerBasePaddingTop ?: header.paddingTop.also { headerBasePaddingTop = it }
-                header.setPadding(header.paddingStart, headerTop + bars.top, header.paddingEnd, header.paddingBottom)
+                val toolbarTop = headerBasePaddingTop ?: toolbar.paddingTop.also { headerBasePaddingTop = it }
+                toolbar.setPadding(toolbar.paddingStart, toolbarTop + bars.top, toolbar.paddingEnd, toolbar.paddingBottom)
                 val bottom = containerBasePaddingBottom
                     ?: container.paddingBottom.also { containerBasePaddingBottom = it }
                 container.setPadding(container.paddingStart, container.paddingTop, container.paddingEnd, bottom + bars.bottom)

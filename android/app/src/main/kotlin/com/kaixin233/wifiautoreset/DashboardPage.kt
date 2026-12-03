@@ -4,12 +4,15 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.content.res.Configuration
 import android.net.Uri
 import android.provider.Settings
 import android.text.InputType
 import android.view.View
+import android.view.ViewGroup
 import android.widget.Button
 import android.widget.EditText
+import android.widget.LinearLayout
 import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
@@ -26,7 +29,14 @@ class DashboardPage(
     private var pendingOverlayPermission = false
     private var updatingOverlaySwitch = false
 
+    /** 首次访问时（布局仍是竖屏单列）缓存卡片 View，之后重排都复用这些实例与固定顺序。 */
+    private val dashboardCards: List<View> by lazy {
+        val host = view.find<LinearLayout>(R.id.dashboard_cards)
+        (0 until host.childCount).map { host.getChildAt(it) }
+    }
+
     init {
+        applyColumns()
         monitor = SpeedMonitor { rx, tx ->
             activity.runOnUiThread {
                 view.find<TextView>(R.id.text_speed_down).text = Utils.formatSpeed(rx)
@@ -112,6 +122,47 @@ class DashboardPage(
         monitor = null
     }
 
+    /** 旋转时重新分列：Activity 声明了 configChanges，系统不会自动重建布局。 */
+    override fun onConfigurationChanged() = applyColumns()
+
+    /**
+     * 横屏两列、竖屏单列，完全可逆。卡片 View 实例与顺序始终复用，
+     * 因此倒计时、开关状态、点击监听在旋转后都不会丢失或错序。
+     */
+    private fun applyColumns() {
+        val cards = dashboardCards
+        if (cards.isEmpty()) return
+        val host = view.find<LinearLayout>(R.id.dashboard_cards)
+        // 先逐个从旧父容器摘下，再清空 host（可能残留临时列容器），最后统一重新挂载。
+        cards.forEach { card -> (card.parent as? ViewGroup)?.removeView(card) }
+        host.removeAllViews()
+
+        val landscape = activity.resources.configuration.orientation ==
+            Configuration.ORIENTATION_LANDSCAPE
+        host.orientation = if (landscape) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
+        if (!landscape) {
+            cards.forEach { host.addView(it) }
+            return
+        }
+
+        val groups = DashboardLayout.assignColumns(CARD_WEIGHTS.take(cards.size))
+        groups.forEachIndexed { columnIndex, indexes ->
+            val column = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(
+                    0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    1f,
+                ).apply { if (columnIndex == 0) marginEnd = dp(6) }
+            }
+            indexes.forEach { index -> column.addView(cards[index]) }
+            host.addView(column)
+        }
+    }
+
+    private fun dp(value: Int): Int =
+        (value * activity.resources.displayMetrics.density).toInt()
+
     private fun setupOverlaySwitch() {
         val switch = view.find<Switch>(R.id.switch_overlay)
         setOverlaySwitch(OverlayService.isEnabled(activity) && Settings.canDrawOverlays(activity))
@@ -170,7 +221,7 @@ class DashboardPage(
 
         val fontButton = view.find<Button>(R.id.btn_overlay_font)
         fun refreshFontLabel() {
-            fontButton.text = "悬浮窗字号：${OverlayService.fontSp(activity)}sp（自由设置）"
+            fontButton.text = "字号：${OverlayService.fontSp(activity)}sp"
         }
         refreshFontLabel()
         fontButton.setOnClickListener {
@@ -206,7 +257,7 @@ class DashboardPage(
 
         val offsetButton = view.find<Button>(R.id.btn_overlay_offset)
         fun refreshOffsetLabel() {
-            offsetButton.text = "贴顶水平微调：${OverlayService.topOffsetDp(activity)}dp"
+            offsetButton.text = "水平微调：${OverlayService.topOffsetDp(activity)}dp"
         }
         refreshOffsetLabel()
         offsetButton.setOnClickListener {
@@ -293,5 +344,10 @@ class DashboardPage(
                 )
             }
             .show()
+    }
+
+    companion object {
+        /** 五张卡的预估相对高度：定时+智能那张最高，贪心分列时会补进较矮的一列。 */
+        private val CARD_WEIGHTS = listOf(2, 4, 6, 3, 2)
     }
 }

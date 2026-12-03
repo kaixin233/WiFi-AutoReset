@@ -7,6 +7,7 @@
     android:scrollbarStyle="outsideOverlay">
 
     <LinearLayout
+        android:id="@+id/dashboard_cards"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="vertical"
@@ -57,7 +58,7 @@
                         android:layout_height="wrap_content"
                         android:layout_marginTop="4dp"
                         android:text="0 B/s"
-                        android:textColor="@color/primary"
+                        android:textColor="@color/primary_text"
                         android:textSize="22sp"
                         android:textStyle="bold" />
                 </LinearLayout>
@@ -86,7 +87,7 @@
                         android:layout_height="wrap_content"
                         android:layout_marginTop="4dp"
                         android:text="0 B/s"
-                        android:textColor="@color/primary"
+                        android:textColor="@color/primary_text"
                         android:textSize="22sp"
                         android:textStyle="bold" />
                 </LinearLayout>
@@ -140,30 +141,45 @@
                 android:background="@drawable/bg_button_ghost"
                 android:text="悬浮窗样式：两行（可拖动）"
                 android:textAllCaps="false"
-                android:textColor="@color/primary"
+                android:textColor="@color/primary_text"
                 android:textSize="13sp" />
 
-            <Button
-                android:id="@+id/btn_overlay_font"
+            <!-- v2.20.0：字号与水平微调并排，首屏少占一行；样式按钮仍独占整行。 -->
+            <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="@dimen/gap_small"
-                android:background="@drawable/bg_button_ghost"
-                android:text="悬浮窗字号：9sp（自由设置）"
-                android:textAllCaps="false"
-                android:textColor="@color/primary"
-                android:textSize="13sp" />
+                android:orientation="horizontal">
 
-            <Button
-                android:id="@+id/btn_overlay_offset"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="@dimen/gap_small"
-                android:background="@drawable/bg_button_ghost"
-                android:text="贴顶水平微调：0dp"
-                android:textAllCaps="false"
-                android:textColor="@color/primary"
-                android:textSize="13sp" />
+                <Button
+                    android:id="@+id/btn_overlay_font"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_button_ghost"
+                    android:minWidth="0dp"
+                    android:paddingStart="8dp"
+                    android:paddingEnd="8dp"
+                    android:text="字号：9sp"
+                    android:textAllCaps="false"
+                    android:textColor="@color/primary_text"
+                    android:textSize="12sp" />
+
+                <Button
+                    android:id="@+id/btn_overlay_offset"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="@dimen/gap_small"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_button_ghost"
+                    android:minWidth="0dp"
+                    android:paddingStart="8dp"
+                    android:paddingEnd="8dp"
+                    android:text="水平微调：0dp"
+                    android:textAllCaps="false"
+                    android:textColor="@color/primary_text"
+                    android:textSize="12sp" />
+            </LinearLayout>
         </LinearLayout>
 
         <LinearLayout
@@ -210,7 +226,7 @@
                 android:layout_marginTop="@dimen/card_inner_top"
                 android:gravity="center"
                 android:text="--:--:--"
-                android:textColor="@color/primary"
+                android:textColor="@color/primary_text"
                 android:textSize="@dimen/countdown_text_size"
                 android:textStyle="bold" />
 
@@ -365,7 +381,7 @@
                 android:layout_marginTop="@dimen/button_margin_top"
                 android:gravity="center"
                 android:text="智能辅助 · 未启用"
-                android:textColor="@color/primary"
+                android:textColor="@color/primary_text"
                 android:textSize="14sp"
                 android:textStyle="bold" />
 
@@ -408,7 +424,7 @@
                 android:background="@drawable/bg_button_ghost"
                 android:text="智能检测详细设置"
                 android:textAllCaps="false"
-                android:textColor="@color/primary" />
+                android:textColor="@color/primary_text" />
 
             <Button
                 android:id="@+id/btn_save"
@@ -416,7 +432,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="@dimen/button_margin_top"
                 android:background="@drawable/bg_button"
-                android:text="保存设置"
+                android:text="保存周期设置"
                 android:textAllCaps="false"
                 android:textColor="#FFFFFFFF" />
         </LinearLayout>
@@ -453,7 +469,7 @@
                 android:background="@drawable/bg_button_ghost"
                 android:text="打开管理页面"
                 android:textAllCaps="false"
-                android:textColor="@color/primary" />
+                android:textColor="@color/primary_text" />
 
             <Button
                 android:id="@+id/btn_open_logs"
@@ -463,7 +479,7 @@
                 android:background="@drawable/bg_button_ghost"
                 android:text="查看执行日志"
                 android:textAllCaps="false"
-                android:textColor="@color/primary" />
+                android:textColor="@color/primary_text" />
         </LinearLayout>
 
         <LinearLayout
@@ -489,7 +505,7 @@
                 android:background="@drawable/bg_button_ghost"
                 android:text="开启自启动"
                 android:textAllCaps="false"
-                android:textColor="@color/primary" />
+                android:textColor="@color/primary_text" />
 
             <Button
                 android:id="@+id/btn_battery"
@@ -499,7 +515,7 @@
                 android:background="@drawable/bg_button_ghost"
                 android:text="设置省电策略"
                 android:textAllCaps="false"
-                android:textColor="@color/primary" />
+                android:textColor="@color/primary_text" />
         </LinearLayout>
 
     </LinearLayout>

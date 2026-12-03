@@ -1,13 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!-- v2.20.0：补齐此前缺失的主色定义。夜间填充色保持够深（白字仍可读），文字强调色改亮蓝。 -->
+    <color name="primary">#3D63B8</color>
+    <color name="primary_dark">#2E4E96</color>
+    <color name="primary_text">#9DBEFF</color>
     <color name="window_bg">#0B1024</color>
     <color name="card_bg">#1B2444</color>
     <color name="surface_bg">#141C3C</color>
     <color name="text_primary">#F3F6FF</color>
     <color name="text_muted">#AAA9B8</color>
-    <color name="divider">#2A3358</color>
+    <color name="divider">#3A4670</color>
     <color name="success">#62E3AF</color>
     <color name="danger">#FF7B7B</color>
+    <color name="danger_fill">#A93342</color>
+    <color name="danger_dark">#8E2A38</color>
     <color name="warn">#FFC86B</color>
     <color name="nav_unchecked">#AAA9B8</color>
+    <color name="launcher_bg">#2F6FE4</color>
 </resources>
