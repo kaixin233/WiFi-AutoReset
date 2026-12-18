@@ -22,12 +22,16 @@ class DashboardPage(
     private val activity: Activity,
     override val view: View,
     private val onOpenLogs: () -> Unit,
+    private val onStatusChanged: () -> Unit = {},
 ) : PageController {
 
     private var monitor: SpeedMonitor? = null
     private var automation: AutomationController? = null
     private var pendingOverlayPermission = false
     private var updatingOverlaySwitch = false
+    /** 本次进入页面以来的上下行峰值，随采样刷新展示。 */
+    private var peakDown = 0L
+    private var peakUp = 0L
 
     /** 首次访问时（布局仍是竖屏单列）缓存卡片 View，之后重排都复用这些实例与固定顺序。 */
     private val dashboardCards: List<View> by lazy {
@@ -41,6 +45,12 @@ class DashboardPage(
             activity.runOnUiThread {
                 view.find<TextView>(R.id.text_speed_down).text = Utils.formatSpeed(rx)
                 view.find<TextView>(R.id.text_speed_up).text = Utils.formatSpeed(tx)
+                if (rx > peakDown) peakDown = rx
+                if (tx > peakUp) peakUp = tx
+                view.find<TextView>(R.id.text_speed_peak).text = Logic.peakText(
+                    Utils.formatSpeed(peakDown),
+                    Utils.formatSpeed(peakUp),
+                )
                 syncOverlaySwitch()
             }
         }
@@ -83,13 +93,15 @@ class DashboardPage(
 
         setupOverlaySwitch()
         setupOverlayStyle()
-        automation = AutomationController(activity, view)
+        automation = AutomationController(activity, view, onStateChanged = { refreshStatusOverview() })
+        refreshStatusOverview()
     }
 
     override fun onShow() {
         monitor?.start()
         automation?.onShow()
         syncOverlaySwitch()
+        refreshStatusOverview()
         // 划掉任务卡片后服务可能被回收：开关仍开时补拉，避免开关显示打开却没有悬浮窗。
         OverlayService.ensureRunning(activity)
     }
@@ -102,6 +114,7 @@ class DashboardPage(
     override fun onResume() {
         automation?.onResume()
         syncOverlaySwitch()
+        refreshStatusOverview()
         if (pendingOverlayPermission) {
             pendingOverlayPermission = false
             if (Settings.canDrawOverlays(activity)) {
@@ -170,10 +183,12 @@ class DashboardPage(
             if (updatingOverlaySwitch) return@setOnCheckedChangeListener
             if (!checked) {
                 OverlayService.stop(activity)
+                refreshStatusOverview()
                 return@setOnCheckedChangeListener
             }
             if (Settings.canDrawOverlays(activity)) {
                 OverlayService.start(activity)
+                refreshStatusOverview()
             } else {
                 pendingOverlayPermission = true
                 Toast.makeText(activity, "请允许本应用显示悬浮窗", Toast.LENGTH_LONG).show()
@@ -288,6 +303,29 @@ class DashboardPage(
         }
     }
 
+    /** 刷新顶部四项运行状态圆点与文案，并同步标题栏汇总。 */
+    private fun refreshStatusOverview() {
+        val overlayOn = OverlayService.isEnabled(activity) && Settings.canDrawOverlays(activity)
+        val bound = SmartScheduler.boundBssid(activity).isNotBlank()
+        val items = listOf(
+            Triple(R.id.dot_fixed, R.id.text_fixed_state, AlarmScheduler.isEnabled(activity)),
+            Triple(R.id.dot_smart, R.id.text_smart_state, SmartScheduler.isEnabled(activity)),
+            Triple(R.id.dot_overlay, R.id.text_overlay_state, overlayOn),
+            Triple(R.id.dot_device, R.id.text_device_state, bound),
+        )
+        val onColor = activity.resources.getColor(R.color.success, activity.theme)
+        val offColor = activity.resources.getColor(R.color.nav_unchecked, activity.theme)
+        items.forEach { (dotId, textId, on) ->
+            view.find<View>(dotId).backgroundTintList = android.content.res.ColorStateList.valueOf(
+                if (on) onColor else offColor,
+            )
+            view.find<TextView>(textId).text = if (on) "已开启" else "已关闭"
+        }
+        // 设备绑定项单独文案，避免和开关项混用「已开启」。
+        view.find<TextView>(R.id.text_device_state).text = if (bound) "已绑定" else "未绑定"
+        onStatusChanged()
+    }
+
     private fun syncOverlaySwitch() {
         val enabled = OverlayService.isEnabled(activity)
         val permitted = Settings.canDrawOverlays(activity)
@@ -347,7 +385,7 @@ class DashboardPage(
     }
 
     companion object {
-        /** 五张卡的预估相对高度：定时+智能那张最高，贪心分列时会补进较矮的一列。 */
-        private val CARD_WEIGHTS = listOf(2, 4, 6, 3, 2)
+        /** 六张卡的预估相对高度：运行状态最矮、定时+智能最高，贪心分列时保持视觉均衡。 */
+        private val CARD_WEIGHTS = listOf(2, 3, 4, 6, 3, 2)
     }
 }

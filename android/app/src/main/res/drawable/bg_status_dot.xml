@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 运行状态圆点：形状固定，颜色由代码 setBackgroundTintList 按运行/关闭切换。 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="oval">
+    <size android:width="9dp" android:height="9dp" />
+    <solid android:color="#FFFFFFFF" />
+</shape>

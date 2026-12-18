@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 独立执行日志页：整页滚动列表，显示最近 100 条记录；开关与清空集中在顶部。 -->
+<!-- 独立执行日志页：统计 + 成功/失败筛选 + 复制，整页滚动显示最近 100 条记录。 -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
@@ -23,23 +23,36 @@
             android:orientation="horizontal">
 
             <Switch
+                style="@style/AppSwitch"
                 android:id="@+id/switch_logs"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:minWidth="0dp"
                 android:text="记录日志"
-                android:textColor="@color/text_primary"
                 android:textSize="14sp" />
+
+            <Button
+                android:id="@+id/btn_copy"
+                android:layout_width="wrap_content"
+                android:layout_height="36dp"
+                android:background="@drawable/bg_button_ghost"
+                android:minWidth="0dp"
+                android:paddingStart="12dp"
+                android:paddingEnd="12dp"
+                android:text="复制"
+                android:textAllCaps="false"
+                android:textColor="@color/primary_text"
+                android:textSize="13sp" />
 
             <Button
                 android:id="@+id/btn_clear"
                 android:layout_width="wrap_content"
                 android:layout_height="36dp"
+                android:layout_marginStart="6dp"
                 android:background="@drawable/bg_button_ghost"
                 android:minWidth="0dp"
-                android:paddingStart="16dp"
-                android:paddingEnd="16dp"
+                android:paddingStart="12dp"
+                android:paddingEnd="12dp"
                 android:text="清空"
                 android:textAllCaps="false"
                 android:textColor="@color/primary_text"
@@ -47,11 +60,75 @@
         </LinearLayout>
 
         <TextView
+            android:id="@+id/text_log_stats"
+            style="@style/CardHint"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="共 0 条 · 成功 0 · 失败 0" />
+
+        <HorizontalScrollView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:scrollbars="none">
+
+            <RadioGroup
+                android:id="@+id/log_filter_group"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal">
+
+                <RadioButton
+                    android:id="@+id/log_filter_all"
+                    android:layout_width="wrap_content"
+                    android:layout_height="32dp"
+                    android:layout_marginEnd="6dp"
+                    android:background="@drawable/bg_chip"
+                    android:button="@null"
+                    android:checked="true"
+                    android:paddingStart="14dp"
+                    android:paddingEnd="14dp"
+                    android:text="全部"
+                    android:textAllCaps="false"
+                    android:textColor="@color/chip_text_color"
+                    android:textSize="12sp" />
+
+                <RadioButton
+                    android:id="@+id/log_filter_success"
+                    android:layout_width="wrap_content"
+                    android:layout_height="32dp"
+                    android:layout_marginEnd="6dp"
+                    android:background="@drawable/bg_chip"
+                    android:button="@null"
+                    android:paddingStart="14dp"
+                    android:paddingEnd="14dp"
+                    android:text="成功"
+                    android:textAllCaps="false"
+                    android:textColor="@color/chip_text_color"
+                    android:textSize="12sp" />
+
+                <RadioButton
+                    android:id="@+id/log_filter_fail"
+                    android:layout_width="wrap_content"
+                    android:layout_height="32dp"
+                    android:background="@drawable/bg_chip"
+                    android:button="@null"
+                    android:paddingStart="14dp"
+                    android:paddingEnd="14dp"
+                    android:text="失败"
+                    android:textAllCaps="false"
+                    android:textColor="@color/chip_text_color"
+                    android:textSize="12sp" />
+            </RadioGroup>
+        </HorizontalScrollView>
+
+        <TextView
             android:id="@+id/text_logs_hint"
             style="@style/CardHint"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="@dimen/gap_small"
+            android:layout_marginTop="8dp"
             android:text="日志已关闭，开启后将记录每次自动/手动重置的结果"
             android:visibility="gone" />
     </LinearLayout>
@@ -75,16 +152,32 @@
                 android:layout_height="wrap_content"
                 android:orientation="vertical" />
 
-            <TextView
-                android:id="@+id/text_empty"
-                style="@style/CardHint"
+            <LinearLayout
+                android:id="@+id/empty_view"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:gravity="center"
-                android:paddingTop="24dp"
-                android:paddingBottom="24dp"
-                android:text="暂无执行记录"
-                android:visibility="gone" />
+                android:orientation="vertical"
+                android:paddingTop="32dp"
+                android:paddingBottom="32dp"
+                android:visibility="gone">
+
+                <ImageView
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
+                    android:contentDescription="@string/title_logs"
+                    android:src="@drawable/ic_empty_logs" />
+
+                <TextView
+                    android:id="@+id/text_empty"
+                    style="@style/CardHint"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:gravity="center"
+                    android:text="暂无执行记录"
+                    android:textSize="13sp" />
+            </LinearLayout>
         </LinearLayout>
     </ScrollView>
 </LinearLayout>

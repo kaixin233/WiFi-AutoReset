@@ -2,6 +2,7 @@ package com.kaixin233.wifiautoreset
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
@@ -30,6 +31,7 @@ class MainActivity : Activity() {
         setupEdgeToEdge()
 
         findViewById<View>(R.id.btn_back).setOnClickListener { showDashboard() }
+        findViewById<View>(R.id.btn_about).setOnClickListener { showAbout() }
         showDashboard()
 
         requestNotificationPermissionIfNeeded()
@@ -58,10 +60,36 @@ class MainActivity : Activity() {
         val holder = findViewById<ViewGroup>(R.id.container)
         val pageView = layoutInflater.inflate(R.layout.page_dashboard, holder, false)
         swapPage(
-            DashboardPage(this, pageView, onOpenLogs = { showLogs() }),
+            DashboardPage(
+                this,
+                pageView,
+                onOpenLogs = { showLogs() },
+                onStatusChanged = { refreshSubtitle() },
+            ),
             R.string.title_dashboard,
             false,
         )
+        refreshSubtitle()
+    }
+
+    /** 标题栏副标题：实时汇总四项运行状态，切换页面与从后台恢复时同步。 */
+    private fun refreshSubtitle() {
+        val active = listOf(
+            AlarmScheduler.isEnabled(this),
+            SmartScheduler.isEnabled(this),
+            OverlayService.isEnabled(this) && android.provider.Settings.canDrawOverlays(this),
+            SmartScheduler.boundBssid(this).isNotBlank(),
+        ).count { it }
+        findViewById<TextView>(R.id.toolbar_subtitle).text = Logic.statusSummary(active, 4)
+    }
+
+    /** 关于弹窗：版本、能力与恢复出厂风险提示集中一处。 */
+    private fun showAbout() {
+        AlertDialog.Builder(this)
+            .setTitle(R.string.about_title)
+            .setMessage(R.string.about_message)
+            .setPositiveButton("知道了", null)
+            .show()
     }
 
     private fun showLogs() {
@@ -79,6 +107,7 @@ class MainActivity : Activity() {
         super.onResume()
         page?.onShow()
         page?.onResume()
+        refreshSubtitle()
     }
 
     override fun onPause() {

@@ -16,6 +16,154 @@
         android:paddingEnd="@dimen/dashboard_side_padding"
         android:paddingBottom="@dimen/dashboard_bottom_padding">
 
+        <!-- v2.21.0：运行状态总览——定时/智能/悬浮/设备绑定四项一眼可见。 -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="@dimen/card_margin_bottom"
+            android:background="@drawable/bg_card"
+            android:orientation="vertical"
+            android:padding="@dimen/card_padding">
+
+            <TextView
+                style="@style/CardTitle"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="运行状态" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/card_inner_top"
+                android:orientation="horizontal">
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:gravity="center"
+                    android:orientation="vertical">
+
+                    <View
+                        android:id="@+id/dot_fixed"
+                        android:layout_width="9dp"
+                        android:layout_height="9dp"
+                        android:background="@drawable/bg_status_dot"
+                        android:backgroundTint="@color/nav_unchecked" />
+
+                    <TextView
+                        style="@style/CardHint"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:text="定时恢复" />
+
+                    <TextView
+                        android:id="@+id/text_fixed_state"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="已关闭"
+                        android:textColor="@color/text_primary"
+                        android:textSize="13sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:gravity="center"
+                    android:orientation="vertical">
+
+                    <View
+                        android:id="@+id/dot_smart"
+                        android:layout_width="9dp"
+                        android:layout_height="9dp"
+                        android:background="@drawable/bg_status_dot"
+                        android:backgroundTint="@color/nav_unchecked" />
+
+                    <TextView
+                        style="@style/CardHint"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:text="智能辅助" />
+
+                    <TextView
+                        android:id="@+id/text_smart_state"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="已关闭"
+                        android:textColor="@color/text_primary"
+                        android:textSize="13sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:gravity="center"
+                    android:orientation="vertical">
+
+                    <View
+                        android:id="@+id/dot_overlay"
+                        android:layout_width="9dp"
+                        android:layout_height="9dp"
+                        android:background="@drawable/bg_status_dot"
+                        android:backgroundTint="@color/nav_unchecked" />
+
+                    <TextView
+                        style="@style/CardHint"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:text="悬浮窗" />
+
+                    <TextView
+                        android:id="@+id/text_overlay_state"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="已关闭"
+                        android:textColor="@color/text_primary"
+                        android:textSize="13sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:gravity="center"
+                    android:orientation="vertical">
+
+                    <View
+                        android:id="@+id/dot_device"
+                        android:layout_width="9dp"
+                        android:layout_height="9dp"
+                        android:background="@drawable/bg_status_dot"
+                        android:backgroundTint="@color/nav_unchecked" />
+
+                    <TextView
+                        style="@style/CardHint"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:text="设备绑定" />
+
+                    <TextView
+                        android:id="@+id/text_device_state"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="未绑定"
+                        android:textColor="@color/text_primary"
+                        android:textSize="13sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- v2.21.0：网速卡升级——上下行箭头分色 + 本次峰值。 -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -50,7 +198,7 @@
                         style="@style/CardHint"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="下载" />
+                        android:text="↓ 下载" />
 
                     <TextView
                         android:id="@+id/text_speed_down"
@@ -58,7 +206,7 @@
                         android:layout_height="wrap_content"
                         android:layout_marginTop="4dp"
                         android:text="0 B/s"
-                        android:textColor="@color/primary_text"
+                        android:textColor="@color/speed_down"
                         android:textSize="22sp"
                         android:textStyle="bold" />
                 </LinearLayout>
@@ -79,7 +227,7 @@
                         style="@style/CardHint"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="上传" />
+                        android:text="↑ 上传" />
 
                     <TextView
                         android:id="@+id/text_speed_up"
@@ -87,12 +235,20 @@
                         android:layout_height="wrap_content"
                         android:layout_marginTop="4dp"
                         android:text="0 B/s"
-                        android:textColor="@color/primary_text"
+                        android:textColor="@color/speed_up"
                         android:textSize="22sp"
                         android:textStyle="bold" />
                 </LinearLayout>
             </LinearLayout>
 
+            <TextView
+                android:id="@+id/text_speed_peak"
+                style="@style/CardHint"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:gravity="center"
+                android:text="本次峰值 ↓0 B/s · ↑0 B/s" />
         </LinearLayout>
 
         <LinearLayout
@@ -117,6 +273,7 @@
                     android:text="悬浮窗" />
 
                 <Switch
+                    style="@style/AppSwitch"
                     android:id="@+id/switch_overlay"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
@@ -204,6 +361,7 @@
                     android:text="定时自动恢复出厂" />
 
                 <Switch
+                    style="@style/AppSwitch"
                     android:id="@+id/switch_enabled"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
@@ -229,6 +387,18 @@
                 android:textColor="@color/primary_text"
                 android:textSize="@dimen/countdown_text_size"
                 android:textStyle="bold" />
+
+            <!-- v2.21.0：周期进度条，随倒计时推进填充；未启用时由代码置 0。 -->
+            <ProgressBar
+                android:id="@+id/progress_countdown"
+                style="?android:attr/progressBarStyleHorizontal"
+                android:layout_width="match_parent"
+                android:layout_height="8dp"
+                android:layout_marginTop="6dp"
+                android:max="100"
+                android:progress="0"
+                android:progressTint="@color/primary"
+                android:progressBackgroundTint="@color/divider" />
 
             <LinearLayout
                 android:layout_width="match_parent"
@@ -358,6 +528,7 @@
                     android:text="智能辅助" />
 
                 <Switch
+                    style="@style/AppSwitch"
                     android:id="@+id/switch_smart"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"

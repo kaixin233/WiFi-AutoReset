@@ -17,4 +17,11 @@
     <color name="warn">#FFC86B</color>
     <color name="nav_unchecked">#AAA9B8</color>
     <color name="launcher_bg">#2F6FE4</color>
+    <!-- 夜间箭头提亮保证在深色卡上的对比度。 -->
+    <color name="speed_down">#9DBEFF</color>
+    <color name="speed_up">#FFC86B</color>
+    <color name="switch_thumb_on">#FFFFFF</color>
+    <color name="switch_thumb_off">#C6CCDA</color>
+    <color name="switch_track_on">#3D63B8</color>
+    <color name="switch_track_off">#4A5578</color>
 </resources>

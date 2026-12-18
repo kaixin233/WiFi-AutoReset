@@ -89,4 +89,36 @@ object Logic {
     /** 占位文本能否覆盖某速度的紧凑输出，供单元测试断言防止上行被裁回归。 */
     fun compactProbeCovers(bytes: Long): Boolean =
         compactSpeed(bytes).length <= COMPACT_WIDTH_PROBE.length
+
+    /** 日志结果分类：成功 / 失败 / 中性。日志页着色与筛选共用，避免字符串匹配散落多处。 */
+    enum class LogCategory { SUCCESS, FAILURE, INFO }
+
+    fun logCategory(result: String): LogCategory = when {
+        result.contains("失败") -> LogCategory.FAILURE
+        result.contains("成功") || result == "已开启" -> LogCategory.SUCCESS
+        else -> LogCategory.INFO
+    }
+
+    /** 日志行时间缩写：「2026-12-03 21:49:00」→「12-03 21:49」，为操作名腾出横向空间。 */
+    fun shortTime(time: String): String =
+        if (time.length >= 14) time.substring(5, 16) else time
+
+    /**
+     * 周期倒计时进度百分比（0~100）。
+     * lastReset 为周期起点、next 为下次执行时刻；now 落在区间内时按经过比例，
+     * 越界钳制到两端，防止时钟回拨或闹钟漂移导致进度条越界 / 倒退。
+     */
+    fun countdownProgress(now: Long, lastReset: Long, next: Long): Int {
+        val total = next - lastReset
+        if (total <= 0L) return 100
+        val elapsed = now - lastReset
+        return (elapsed * 100 / total).toInt().coerceIn(0, 100)
+    }
+
+    /** 运行状态摘要：n 项启用时返回「n/total 项运行中」，供工具栏副标题使用。 */
+    fun statusSummary(activeCount: Int, total: Int): String =
+        if (total <= 0) "状态未知" else "$activeCount/$total 项运行中"
+
+    /** 峰值行文案：本次会话内上下行峰值，单位沿用 Utils.formatSpeed 传入的字符串。 */
+    fun peakText(down: String, up: String): String = "本次峰值 ↓$down · ↑$up"
 }

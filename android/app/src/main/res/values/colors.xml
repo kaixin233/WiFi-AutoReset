@@ -17,4 +17,12 @@
     <color name="warn">#B8740A</color>
     <color name="nav_unchecked">#5C6885</color>
     <color name="launcher_bg">#2F6FE4</color>
+    <!-- 网速卡上下行箭头：下行蓝、上行琥珀，色相区分且不占用语义红绿。 -->
+    <color name="speed_down">#2F6FE4</color>
+    <color name="speed_up">#B8740A</color>
+    <!-- Switch 主题色：开启跟随主色，关闭保持中性灰。 -->
+    <color name="switch_thumb_on">#FFFFFF</color>
+    <color name="switch_thumb_off">#FFFFFF</color>
+    <color name="switch_track_on">#2F6FE4</color>
+    <color name="switch_track_off">#C7CFDE</color>
 </resources>

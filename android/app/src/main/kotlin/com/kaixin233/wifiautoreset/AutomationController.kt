@@ -25,6 +25,7 @@ import android.widget.Toast
 class AutomationController(
     private val activity: Activity,
     private val view: View,
+    private val onStateChanged: () -> Unit = {},
 ) {
     private val handler = Handler(Looper.getMainLooper())
     private var enabled = false
@@ -235,6 +236,7 @@ class AutomationController(
             if (enabled) "定时自动恢复已开启" else "定时自动恢复已关闭",
             Toast.LENGTH_SHORT,
         ).show()
+        onStateChanged()
     }
 
     /** 智能辅助开关即时生效：写偏好、重排采样、同步守护服务。 */
@@ -259,6 +261,7 @@ class AutomationController(
             if (smartAssist) "智能辅助已开启" else "智能辅助已暂停",
             Toast.LENGTH_SHORT,
         ).show()
+        onStateChanged()
     }
 
     /** 守护服务：任一任务启用即保活，全部关闭才停止。 */
@@ -314,14 +317,21 @@ class AutomationController(
         }
         val countdown = view.find<TextView>(R.id.text_countdown)
         val absolute = view.find<TextView>(R.id.text_next_absolute)
+        val progress = view.find<android.widget.ProgressBar>(R.id.progress_countdown)
         if (!enabled) {
             countdown.text = "--:--:--"
             absolute.text = "下次执行：未启用"
+            progress.progress = 0
             return
         }
         val next = AlarmScheduler.nextRunMillis(activity)
         countdown.text = Utils.countdownText(next)
         absolute.text = "下次执行：${Utils.absoluteText(next)}"
+        progress.progress = Logic.countdownProgress(
+            System.currentTimeMillis(),
+            AlarmScheduler.lastResetAt(activity),
+            next,
+        )
     }
 
     private fun confirmAutoStart() {
