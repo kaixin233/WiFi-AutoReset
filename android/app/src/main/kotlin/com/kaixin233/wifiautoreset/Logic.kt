@@ -128,4 +128,15 @@ object Logic {
      * 并用单元测试锁定「子页消费、主页放行」语义，防止其中一条通路漏改再次回桌面。
      */
     fun backConsumedByPage(onSubPage: Boolean): Boolean = onSubPage
+
+    /** 实时网速关闭时的占位符：避免显示残留的旧采样值造成「还在跑」的错觉。 */
+    const val SPEED_OFF_PLACEHOLDER = "—"
+
+    /** 网速卡数值：关闭时统一返回占位符，开启时用真实采样值。 */
+    fun speedText(enabled: Boolean, formatted: String): String =
+        if (enabled) formatted else SPEED_OFF_PLACEHOLDER
+
+    /** 网速卡副文案：关闭时给出明确提示，开启时返回峰值行。 */
+    fun speedHintText(enabled: Boolean, peakText: String): String =
+        if (enabled) peakText else "实时网速已关闭，开启开关后恢复采样"
 }

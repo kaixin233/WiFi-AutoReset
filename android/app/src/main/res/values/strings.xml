@@ -5,6 +5,6 @@
     <string name="title_logs">执行日志</string>
     <string name="toolbar_subtitle_default">随身 WiFi 网速监控与自动恢复</string>
     <string name="about_title">关于</string>
-    <string name="version_name">2.21.1</string>
-    <string name="about_message">WiFi 自动重置 v2.21.1\n\n面向小米手机（Android 16、64 位）的随身 WiFi 自动化控制工具，纯原生实现、零第三方依赖。\n\n• 定时 / 智能双策略自动恢复出厂\n• 实时网速悬浮窗（单行贴顶 / 两行可拖动）\n• 设备绑定与目标校验，仅在 MiFi-281F 下重置\n• 设置导入导出、执行日志、免打扰时段\n\n⚠️ 恢复出厂会清空随身 WiFi 全部配置并导致手机短暂断网，请谨慎操作。\n\n完整说明见项目 README。</string>
+    <string name="version_name">2.22.0</string>
+    <string name="about_message">WiFi 自动重置 v2.22.0\n\n面向小米手机（Android 16、64 位）的随身 WiFi 自动化控制工具，纯原生实现、零第三方依赖。\n\n• 定时 / 智能双策略自动恢复出厂\n• 实时网速悬浮窗（单行贴顶 / 两行可拖动）\n• 设备绑定与目标校验，仅在 MiFi-281F 下重置\n• 设置导入导出、执行日志、免打扰时段\n\n⚠️ 恢复出厂会清空随身 WiFi 全部配置并导致手机短暂断网，请谨慎操作。\n\n完整说明见项目 README。</string>
 </resources>

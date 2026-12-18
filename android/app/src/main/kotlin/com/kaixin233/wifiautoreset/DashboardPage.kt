@@ -32,6 +32,8 @@ class DashboardPage(
     /** 本次进入页面以来的上下行峰值，随采样刷新展示。 */
     private var peakDown = 0L
     private var peakUp = 0L
+    /** 实时网速采样开关状态，持久化到 SharedPreferences，默认开启。 */
+    private var speedEnabled = true
 
     /** 首次访问时（布局仍是竖屏单列）缓存卡片 View，之后重排都复用这些实例与固定顺序。 */
     private val dashboardCards: List<View> by lazy {
@@ -41,10 +43,14 @@ class DashboardPage(
 
     init {
         applyColumns()
+        speedEnabled = AlarmScheduler.prefs(activity).getBoolean(KEY_SPEED_ENABLED, true)
         monitor = SpeedMonitor { rx, tx ->
             activity.runOnUiThread {
-                view.find<TextView>(R.id.text_speed_down).text = Utils.formatSpeed(rx)
-                view.find<TextView>(R.id.text_speed_up).text = Utils.formatSpeed(tx)
+                if (!speedEnabled) return@runOnUiThread
+                view.find<TextView>(R.id.text_speed_down).text =
+                    Logic.speedText(true, Utils.formatSpeed(rx))
+                view.find<TextView>(R.id.text_speed_up).text =
+                    Logic.speedText(true, Utils.formatSpeed(tx))
                 if (rx > peakDown) peakDown = rx
                 if (tx > peakUp) peakUp = tx
                 view.find<TextView>(R.id.text_speed_peak).text = Logic.peakText(
@@ -91,14 +97,54 @@ class DashboardPage(
         view.find<Button>(R.id.btn_open_web).setOnClickListener { openManagementPage() }
         view.find<Button>(R.id.btn_open_logs).setOnClickListener { onOpenLogs() }
 
+        setupSpeedSwitch()
         setupOverlaySwitch()
         setupOverlayStyle()
         automation = AutomationController(activity, view, onStateChanged = { refreshStatusOverview() })
         refreshStatusOverview()
     }
 
+    /**
+     * 实时网速开关：关闭时真正停掉采样（省电省流量），数值区改为占位符与提示，
+     * 状态落盘到 SharedPreferences，重进 App 保持用户上次选择。
+     */
+    private fun setupSpeedSwitch() {
+        applySpeedDisplay()
+        view.find<Switch>(R.id.switch_speed).setOnCheckedChangeListener { _, checked ->
+            if (checked == speedEnabled) return@setOnCheckedChangeListener
+            speedEnabled = checked
+            AlarmScheduler.prefs(activity).edit()
+                .putBoolean(KEY_SPEED_ENABLED, checked).apply()
+            if (checked) {
+                peakDown = 0L
+                peakUp = 0L
+                monitor?.start()
+            } else {
+                monitor?.stop()
+            }
+            applySpeedDisplay()
+        }
+    }
+
+    /** 按当前开关状态刷新网速卡：关闭时隐藏数值区、显示占位与提示。 */
+    private fun applySpeedDisplay() {
+        view.find<Switch>(R.id.switch_speed).isChecked = speedEnabled
+        view.find<View>(R.id.speed_values).visibility =
+            if (speedEnabled) View.VISIBLE else View.GONE
+        val peak = view.find<TextView>(R.id.text_speed_peak)
+        if (speedEnabled) {
+            peak.text = Logic.peakText(
+                Utils.formatSpeed(peakDown),
+                Utils.formatSpeed(peakUp),
+            )
+        } else {
+            peak.text = Logic.speedHintText(false, "")
+        }
+        // 关闭后回到前台不自动恢复采样，由 onShow 依据 speedEnabled 决定。
+    }
+
     override fun onShow() {
-        monitor?.start()
+        if (speedEnabled) monitor?.start()
         automation?.onShow()
         syncOverlaySwitch()
         refreshStatusOverview()
@@ -385,6 +431,8 @@ class DashboardPage(
     }
 
     companion object {
+        /** 实时网速采样开关是否开启，默认 true。 */
+        private const val KEY_SPEED_ENABLED = "speed_monitor_enabled"
         /** 六张卡的预估相对高度：运行状态最矮、定时+智能最高，贪心分列时保持视觉均衡。 */
         private val CARD_WEIGHTS = listOf(2, 3, 4, 6, 3, 2)
     }

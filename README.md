@@ -4,7 +4,13 @@
 
 ## 更新日志
 
-### v2.21.1 — 修复返回手势直接回桌面（本次）
+### v2.22.0 — 网速开关 / 按钮阴影 / Release 精简（本次）
+- **实时网速可开关**：网速卡标题行新增「采样」开关，默认开启；关闭后真正停止 `SpeedMonitor` 逐秒采样（省电省流量），数值区改为占位符 `—` 并显示关闭提示。状态写入 SharedPreferences，重进 App 保持上次选择；重新开启时重置峰值并恢复采样。
+- **按钮边角阴影修复**：原生 `Button` 在 Material 主题下自带 elevation 与按下抬升动画，叠加圆角背景后在边角产生投影、像渲染错误。新增全局 `AppButton` style（`elevation=0` / `stateListAnimator=null`）并通过主题 `buttonStyle` 应用到亮暗两套主题，所有按钮扁平一致。
+- **Release 说明精简**：CI 的 Release body 不再堆叠全部历史版本，只保留当前版本要点 + 使用提示 + README 指引；历史版本改由 README「更新日志」承载。
+- **测试**：新增 `speedText` / `speedHintText` 2 项测试（5 处断言），总计 **55 项 JVM 单测全 PASS**。
+
+### v2.21.1 — 修复返回手势直接回桌面
 - **返回导航修复**：Manifest 启用了预测式返回（`enableOnBackInvokedCallback=true`），Android 14+ 会改用 `OnBackInvokedCallback` 派发返回手势，`onBackPressed()` 因此不再被调用——进入执行日志页后用手势返回会直接退出应用到桌面。现在改用框架层 `OnBackInvokedDispatcher` 接管返回：日志页消费返回退回仪表盘，主页显式 `finish()` 退出；三键导航继续走 `onBackPressed()` 兜底，两条通路共用同一判断。零原生依赖不变。
 - **测试**：新增 `backConsumedByPage` 断言锁定「子页消费 / 主页放行」语义，总计 **53 项 JVM 单测全 PASS**。
 

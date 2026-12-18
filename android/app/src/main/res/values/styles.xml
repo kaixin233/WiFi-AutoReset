@@ -7,6 +7,18 @@
         <item name="android:colorControlActivated">@color/primary</item>
         <item name="android:textColorPrimary">@color/text_primary</item>
         <item name="android:textColorSecondary">@color/text_muted</item>
+        <!-- 全局扁平按钮：去掉 Material Button 默认 elevation / 按下抬升动画，
+             否则自定义圆角背景的边角会出现投影，看起来像渲染错误。 -->
+        <item name="android:buttonStyle">@style/AppButton</item>
+    </style>
+
+    <!-- 无阴影按钮：elevation=0 + stateListAnimator=null，圆角背景保持干净。 -->
+    <style name="AppButton" parent="@android:style/Widget.Material.Button">
+        <item name="android:stateListAnimator">@null</item>
+        <item name="android:elevation">0dp</item>
+        <item name="android:translationZ">0dp</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="android:minHeight">0dp</item>
     </style>
 
     <style name="CardTitle">

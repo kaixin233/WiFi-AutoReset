@@ -85,4 +85,20 @@ class UiLogicTest {
         assertEquals(true, Logic.backConsumedByPage(true))
         assertEquals(false, Logic.backConsumedByPage(false))
     }
+
+    @Test
+    fun speedText_enabledKeepsValueDisabledShowsPlaceholder() {
+        // 开关关闭时用占位符替换真实采样值，避免残留旧数值造成「还在采样」错觉。
+        assertEquals("1.2 MB/s", Logic.speedText(true, "1.2 MB/s"))
+        assertEquals(Logic.SPEED_OFF_PLACEHOLDER, Logic.speedText(false, "1.2 MB/s"))
+        assertEquals(Logic.SPEED_OFF_PLACEHOLDER, Logic.speedText(false, "0 B/s"))
+    }
+
+    @Test
+    fun speedHintText_enabledShowsPeakDisabledShowsHint() {
+        assertEquals("本次峰值 ↓1.2 MB/s · ↑300 KB/s",
+            Logic.speedHintText(true, "本次峰值 ↓1.2 MB/s · ↑300 KB/s"))
+        assertEquals("实时网速已关闭，开启开关后恢复采样",
+            Logic.speedHintText(false, "本次峰值 ↓1.2 MB/s · ↑300 KB/s"))
+    }
 }
