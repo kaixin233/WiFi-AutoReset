@@ -16,6 +16,7 @@ import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.widget.TextView
 import android.widget.Toast
+import android.window.OnBackInvokedDispatcher
 
 /** 纯原生主界面：标题栏 + 仪表盘 / 独立日志页，在同一 Activity 内切换。 */
 class MainActivity : Activity() {
@@ -33,6 +34,14 @@ class MainActivity : Activity() {
         findViewById<View>(R.id.btn_back).setOnClickListener { showDashboard() }
         findViewById<View>(R.id.btn_about).setOnClickListener { showAbout() }
         showDashboard()
+
+        // 预测式返回（Manifest 的 enableOnBackInvokedCallback=true）下，系统改用
+        // OnBackInvokedCallback 派发返回手势，onBackPressed() 不再被调用。
+        // 必须在这里接管：日志页消费返回退回仪表盘，主页则显式 finish 退出。
+        // 用 PRIORITY_DEFAULT：让 AlertDialog 后注册的回调优先，保证关于弹窗能正常关闭。
+        onBackInvokedDispatcher.registerOnBackInvokedCallback(
+            OnBackInvokedDispatcher.PRIORITY_DEFAULT,
+        ) { handleBack() }
 
         requestNotificationPermissionIfNeeded()
         // 若任一自动任务已启用但守护服务未运行（如被系统清理后重新进入），补拉一次。
@@ -98,9 +107,24 @@ class MainActivity : Activity() {
         swapPage(LogsPage(this, pageView), R.string.title_logs, true)
     }
 
-    /** 返回键：在日志页时退回仪表盘，而不是直接退出应用。 */
+    /**
+     * 返回处理统一入口：日志页等子页消费返回退回仪表盘，主页则结束 Activity。
+     * 注册了 OnBackInvokedCallback 后系统默认的「结束 Activity」被本回调取代，
+     * 因此主页分支必须显式 finish()，否则返回手势会变成无响应。
+     * 手势（OnBackInvokedCallback）与三键（onBackPressed）两条通路共用此判断。
+     */
+    private fun handleBack() {
+        if (Logic.backConsumedByPage(isLogsPage)) {
+            showDashboard()
+        } else {
+            finish()
+        }
+    }
+
+    /** 三键导航兜底；手势导航走 OnBackInvokedCallback，两者不会同时触发。 */
+    @Suppress("OVERRIDE_DEPRECATION")
     override fun onBackPressed() {
-        if (isLogsPage) showDashboard() else super.onBackPressed()
+        handleBack()
     }
 
     override fun onResume() {

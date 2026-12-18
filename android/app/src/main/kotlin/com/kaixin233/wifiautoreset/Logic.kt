@@ -121,4 +121,11 @@ object Logic {
 
     /** 峰值行文案：本次会话内上下行峰值，单位沿用 Utils.formatSpeed 传入的字符串。 */
     fun peakText(down: String, up: String): String = "本次峰值 ↓$down · ↑$up"
+
+    /**
+     * 返回手势的归属判断：在日志页时消费返回并退回仪表盘，否则把返回交还系统退出应用。
+     * 抽成纯函数供 OnBackInvokedCallback 与 onBackPressed 两条返回通路共用，
+     * 并用单元测试锁定「子页消费、主页放行」语义，防止其中一条通路漏改再次回桌面。
+     */
+    fun backConsumedByPage(onSubPage: Boolean): Boolean = onSubPage
 }

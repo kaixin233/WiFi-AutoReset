@@ -77,4 +77,12 @@ class UiLogicTest {
     fun peakText_layout() {
         assertEquals("本次峰值 ↓1.2 MB/s · ↑300 KB/s", Logic.peakText("1.2 MB/s", "300 KB/s"))
     }
+
+    @Test
+    fun backConsumedByPage_logsConsumesDashboardReleases() {
+        // 日志页等子页消费返回（退回仪表盘），主页放行（退出应用）。
+        // 回归锁：一旦子页分支漏判，手势返回会直接回桌面。
+        assertEquals(true, Logic.backConsumedByPage(true))
+        assertEquals(false, Logic.backConsumedByPage(false))
+    }
 }
